@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/chat_controller.dart';
-import '../data/chat_service.dart';
 import '../models/message.dart';
 import '../models/room.dart';
 import 'chat_input.dart';
@@ -13,19 +13,17 @@ import 'message_bubble.dart';
 import 'seq_tracker.dart';
 import 'unread_divider.dart';
 
-class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.service, required this.room});
+class ChatPage extends ConsumerStatefulWidget {
+  const ChatPage({super.key, required this.me, required this.room});
 
-  final ChatService service;
+  final String me;
   final Room room;
 
   @override
-  State<ChatPage> createState() => _ChatPageState();
+  ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
-  late final ChatController _chat;
-  late final Future<void> _ready;
+class _ChatPageState extends ConsumerState<ChatPage> {
   final _scroll = ScrollController();
   final _viewportKey = GlobalKey();
   final _centerKey = UniqueKey();
@@ -40,7 +38,12 @@ class _ChatPageState extends State<ChatPage> {
   bool _atBottomCache = true;
   String? _newestKey;
 
-  String get _me => widget.service.me;
+  String get _me => widget.me;
+
+  ChatArgs get _args => (me: _me, roomId: widget.room.id);
+
+  /// 做事用（send / loadOlder / retry…）；要畫面跟著變的狀態用 ref.watch(chatControllerProvider(_args))
+  ChatController get _chat => ref.read(chatControllerProvider(_args).notifier);
 
   /// reverse 列表：offset 0（或定位模式下的 minScrollExtent）就是「最底部」
   bool get _isAtBottom => !_scroll.hasClients || _scroll.position.pixels <= _scroll.position.minScrollExtent + 60;
@@ -48,14 +51,6 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _chat = ChatController(service: widget.service, roomId: widget.room.id);
-    _ready = _chat.open().then((_) {
-      if (!mounted) return;
-      setState(() {
-        _anchored = _chat.firstUnreadSeq != null;
-        _showUnreadAbove = _chat.unreadAbove > 0;
-      });
-    });
     _scroll.addListener(_onScroll);
   }
 
@@ -128,26 +123,28 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
-    _chat.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final ready = ref.watch(chatControllerProvider(_args).select((s) => s.ready));
+    // open() 做完才決定「畫面從哪開始」：有未讀就進定位模式
+    ref.listen(chatControllerProvider(_args).select((s) => s.ready), (_, ready) {
+      if (!ready) return;
+      final s = ref.read(chatControllerProvider(_args));
+      setState(() {
+        _anchored = s.firstUnreadSeq != null;
+        _showUnreadAbove = s.unreadAbove > 0;
+      });
+    });
     return Scaffold(
       appBar: AppBar(title: Text(widget.room.titleFor(_me))),
       body: Column(
         children: [
-          ConnectionBanner(status: widget.service.socket.status),
-          Expanded(
-            child: FutureBuilder<void>(
-              future: _ready,
-              builder: (context, snap) => snap.connectionState != ConnectionState.done
-                  ? const Center(child: CircularProgressIndicator())
-                  : _buildMessages(),
-            ),
-          ),
+          ConnectionBanner(me: _me),
+          Expanded(child: ready ? _buildMessages() : const Center(child: CircularProgressIndicator())),
           ChatInput(onSend: _send),
         ],
       ),
@@ -155,79 +152,74 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _buildMessages() {
-    return StreamBuilder<Map<String, int>>(
-      stream: _chat.reads,
-      builder: (context, readsSnap) => StreamBuilder<List<Message>>(
-        stream: _chat.messages,
-        builder: (context, snap) {
-          final list = snap.data ?? const <Message>[];
-          _onNewList(list);
-          final reads = readsSnap.data ?? const <String, int>{};
-          final divider = _chat.firstUnreadSeq;
-          bool isUnread(Message m) => divider != null && (m.seq == null || m.seq! >= divider);
-          final unread = list.where(isUnread).toList(); // 最新在前
-          final read = list.where((m) => !isUnread(m)).toList();
+    final chat = ref.watch(chatControllerProvider(_args));
+    final list = ref.watch(messagesProvider(_args)).value ?? const <Message>[];
+    final reads = ref.watch(readsProvider(_args)).value ?? const <String, int>{};
+    // 新訊息進來才需要判斷「要不要亮有新訊息」：用 listen 而不是在 build 裡做副作用
+    ref.listen(messagesProvider(_args), (_, next) => _onNewList(next.value ?? const <Message>[]));
 
-          // 定位模式：center 之前的 sliver 往下長（未讀，由舊到新），center 往上長（分隔線 + 已讀）
-          // 一般模式：全部在 center，由新到舊往上長；分隔線夾在中間
-          final below = _anchored ? unread.reversed.toList() : const <Message>[];
-          final above = <Object>[
-            if (!_anchored) ...unread,
-            if (divider != null && unread.isNotEmpty) const UnreadDivider(),
-            ...read,
-          ];
+    final divider = chat.firstUnreadSeq;
+    bool isUnread(Message m) => divider != null && (m.seq == null || m.seq! >= divider);
+    final unread = list.where(isUnread).toList(); // 最新在前
+    final read = list.where((m) => !isUnread(m)).toList();
 
-          return Stack(
-            children: [
-              CustomScrollView(
-                key: _viewportKey,
-                controller: _scroll,
-                reverse: true, // Bottom-anchored：offset 0 = 最底
-                center: _centerKey,
-                anchor: _anchored ? 0.75 : 0.0, // 定位模式：分隔線在畫面上方 1/4 處
-                slivers: [
-                  SliverList.builder(itemCount: below.length, itemBuilder: (context, i) => _bubble(below[i], reads)),
-                  SliverList.builder(
-                    key: _centerKey,
-                    itemCount: above.length,
-                    itemBuilder: (context, i) {
-                      final item = above[i];
-                      return item is Message ? _bubble(item, reads) : item as Widget;
-                    },
-                  ),
-                  SliverToBoxAdapter(child: LoadingOlderIndicator(loading: _chat.loadingOlder)),
-                ],
+    // 定位模式：center 之前的 sliver 往下長（未讀，由舊到新），center 往上長（分隔線 + 已讀）
+    // 一般模式：全部在 center，由新到舊往上長；分隔線夾在中間
+    final below = _anchored ? unread.reversed.toList() : const <Message>[];
+    final above = <Object>[
+      if (!_anchored) ...unread,
+      if (divider != null && unread.isNotEmpty) const UnreadDivider(),
+      ...read,
+    ];
+
+    return Stack(
+      children: [
+        CustomScrollView(
+          key: _viewportKey,
+          controller: _scroll,
+          reverse: true, // Bottom-anchored：offset 0 = 最底
+          center: _centerKey,
+          anchor: _anchored ? 0.75 : 0.0, // 定位模式：分隔線在畫面上方 1/4 處
+          slivers: [
+            SliverList.builder(itemCount: below.length, itemBuilder: (context, i) => _bubble(below[i], reads)),
+            SliverList.builder(
+              key: _centerKey,
+              itemCount: above.length,
+              itemBuilder: (context, i) {
+                final item = above[i];
+                return item is Message ? _bubble(item, reads) : item as Widget;
+              },
+            ),
+            SliverToBoxAdapter(child: LoadingOlderIndicator(loading: chat.loadingOlder)),
+          ],
+        ),
+        if (_showUnreadAbove)
+          Positioned(
+            top: 8,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ActionChip(
+                avatar: const Icon(Icons.arrow_upward, size: 16),
+                label: Text('上方還有 ${chat.unreadAbove} 則未讀'),
+                onPressed: () => setState(() => _showUnreadAbove = false),
               ),
-              if (_showUnreadAbove)
-                Positioned(
-                  top: 8,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: ActionChip(
-                      avatar: const Icon(Icons.arrow_upward, size: 16),
-                      label: Text('上方還有 ${_chat.unreadAbove} 則未讀'),
-                      onPressed: () => setState(() => _showUnreadAbove = false),
-                    ),
-                  ),
-                ),
-              if (_hasUnseen || _anchored)
-                Positioned(
-                  bottom: 12,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: ActionChip(
-                      avatar: const Icon(Icons.arrow_downward, size: 16),
-                      label: Text(_hasUnseen ? '有新訊息' : '跳到最新'),
-                      onPressed: _scrollToBottom,
-                    ),
-                  ),
-                ),
-            ],
-          );
-        },
-      ),
+            ),
+          ),
+        if (_hasUnseen || _anchored)
+          Positioned(
+            bottom: 12,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: ActionChip(
+                avatar: const Icon(Icons.arrow_downward, size: 16),
+                label: Text(_hasUnseen ? '有新訊息' : '跳到最新'),
+                onPressed: _scrollToBottom,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
