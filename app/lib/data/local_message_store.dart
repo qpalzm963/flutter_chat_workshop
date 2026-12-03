@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -43,15 +42,15 @@ class LocalMessageStore {
   }
 
   /// 本地查詢視窗：只撈最新 [limit] 則，最新在前（index 0），配合 reverse 列表。
-  /// 還沒拿到 seq 的（自己剛送出的）排最前面。limit 變大或 DB 變動都會重新查詢。
-  Stream<List<Message>> watchMessages(ValueListenable<int> limit) {
+  /// 還沒拿到 seq 的（自己剛送出的）排最前面。DB 變動都會重新查詢（limit 變大時，Provider 會重新訂閱）。
+  Stream<List<Message>> watchMessages(int limit) {
     late final StreamController<List<Message>> out;
     StreamSubscription<void>? sub;
     var generation = 0;
     Future<void> emit() async {
       final my = ++generation;
       final rows = await _db.rawQuery('SELECT * FROM messages ORDER BY seq IS NULL DESC, seq DESC, ts DESC LIMIT ?', [
-        limit.value,
+        limit,
       ]);
       if (my == generation && !out.isClosed) out.add(rows.map(Message.fromRow).toList()); // 丟掉過期的查詢結果
     }
@@ -60,11 +59,9 @@ class LocalMessageStore {
       onListen: () {
         emit();
         sub = _changes.stream.listen((_) => emit());
-        limit.addListener(emit);
       },
       onCancel: () {
         sub?.cancel();
-        limit.removeListener(emit);
       },
     );
     return out.stream;
@@ -86,7 +83,9 @@ class LocalMessageStore {
     return rows.map(Message.fromRow).toList();
   }
 
-  // TODO(第 7 堂) 新增 syncCursor(me)：查出「別人的」最新 seq（本地只有自己的訊息時退回到 MIN(seq) - 1），避免補送 ACK 先回來導致補洞跳過漏掉的訊息
+  // TODO(第 7 堂) ②a 在 LocalMessageStore 加 syncCursor(me)：補收的 cursor 從 DB 查
+  //   提示：controller 碰不到 store 的 _db，查詢要寫在 store 裡。查出「別人的」最新 seq（本地只有自己的訊息時退回到
+  //   MIN(seq) - 1），避免補送 ACK 先回來導致補洞跳過漏掉的訊息。
 
   /// 本地最新的 seq（null = 本地還沒有任何 Server 的訊息）
   Future<int?> latestSeq() async => Sqflite.firstIntValue(await _db.rawQuery('SELECT MAX(seq) FROM messages'));
