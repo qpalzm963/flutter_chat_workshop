@@ -1,7 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/chat_controller.dart';
-import '../data/chat_service.dart';
 import '../models/message.dart';
 import '../models/room.dart';
 import 'chat_input.dart';
@@ -9,25 +11,28 @@ import 'connection_banner.dart';
 import 'loading_older_indicator.dart';
 import 'message_bubble.dart';
 
-class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.service, required this.room});
+class ChatPage extends ConsumerStatefulWidget {
+  const ChatPage({super.key, required this.me, required this.room});
 
-  final ChatService service;
+  final String me;
   final Room room;
 
   @override
-  State<ChatPage> createState() => _ChatPageState();
+  ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
-  late final ChatController _chat;
-  late final Stream<List<Message>> _messages;
+class _ChatPageState extends ConsumerState<ChatPage> {
   final _scroll = ScrollController();
 
   Message? _newest;
   bool _hasUnseen = false;
 
-  String get _me => widget.service.me;
+  String get _me => widget.me;
+
+  ChatArgs get _args => (me: _me, roomId: widget.room.id);
+
+  /// 做事用（send / loadOlder / retry…）；要畫面跟著變的狀態用 ref.watch(chatControllerProvider(_args))
+  ChatController get _chat => ref.read(chatControllerProvider(_args).notifier);
 
   /// reverse: true 時 offset 0 就是「最底部」
   bool get _isAtBottom => !_scroll.hasClients || _scroll.offset < 60;
@@ -35,8 +40,6 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _chat = ChatController(service: widget.service, roomId: widget.room.id)..open();
-    _messages = _chat.messages;
     _scroll.addListener(_onScroll);
   }
 
@@ -66,51 +69,47 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _send(String text) {
-    _chat.send(text);
+    unawaited(_chat.send(text));
     _scrollToBottom();
   }
 
   @override
   void dispose() {
-    _chat.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final loadingOlder = ref.watch(chatControllerProvider(_args).select((s) => s.loadingOlder));
+    final list = ref.watch(messagesProvider(_args)).value ?? const <Message>[]; // 最新在前，直接畫
+    // 新訊息進來才需要判斷「要不要亮有新訊息」：用 listen 而不是在 build 裡做副作用
+    ref.listen(messagesProvider(_args), (_, next) => _onNewList(next.value ?? const <Message>[]));
     return Scaffold(
       appBar: AppBar(title: Text(widget.room.titleFor(_me))),
       body: Column(
         children: [
-          ConnectionBanner(status: widget.service.socket.status),
+          ConnectionBanner(me: _me),
           Expanded(
             child: Stack(
               children: [
-                StreamBuilder<List<Message>>(
-                  stream: _messages,
-                  builder: (context, snap) {
-                    final list = snap.data ?? const <Message>[]; // 最新在前，直接畫
-                    _onNewList(list);
-                    return ListView.builder(
-                      controller: _scroll,
-                      reverse: true, // Bottom-anchored：index 0 = 最新 = 最底
-                      itemCount: list.length + 1, // 最後一個（最上面）是載入中轉圈
-                      itemBuilder: (context, i) {
-                        if (i == list.length) return LoadingOlderIndicator(loading: _chat.loadingOlder);
-                        final m = list[i];
-                        final isMine = m.sender == _me;
-                        return MessageBubble(
-                          key: ValueKey(m.clientMsgId),
-                          sender: m.sender,
-                          text: m.text,
-                          ts: m.ts,
-                          seq: m.seq,
-                          isMine: isMine,
-                          status: isMine ? m.status : null,
-                          onRetry: () => _chat.retry(m),
-                        );
-                      },
+                ListView.builder(
+                  controller: _scroll,
+                  reverse: true, // Bottom-anchored：index 0 = 最新 = 最底
+                  itemCount: list.length + 1, // 最後一個（最上面）是載入中轉圈
+                  itemBuilder: (context, i) {
+                    if (i == list.length) return LoadingOlderIndicator(loading: loadingOlder);
+                    final m = list[i];
+                    final isMine = m.sender == _me;
+                    return MessageBubble(
+                      key: ValueKey(m.clientMsgId),
+                      sender: m.sender,
+                      text: m.text,
+                      ts: m.ts,
+                      seq: m.seq,
+                      isMine: isMine,
+                      status: isMine ? m.status : null,
+                      onRetry: () => _chat.retry(m),
                     );
                   },
                 ),

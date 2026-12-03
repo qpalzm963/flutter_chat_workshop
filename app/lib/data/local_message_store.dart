@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -76,8 +75,8 @@ class LocalMessageStore {
   // ───────────────────────── 訊息 ─────────────────────────
 
   /// 本地查詢視窗：只撈最新 [limit] 則，最新在前（index 0），配合 reverse 列表。
-  /// 還沒拿到 seq 的（自己剛送出的）排最前面。limit 變大或 DB 變動都會重新查詢。
-  Stream<List<Message>> watchMessages(String roomId, ValueListenable<int> limit) {
+  /// 還沒拿到 seq 的（自己剛送出的）排最前面。DB 變動會重新查詢；limit 變大由呼叫端（Provider）重新訂閱。
+  Stream<List<Message>> watchMessages(String roomId, int limit) {
     late final StreamController<List<Message>> out;
     StreamSubscription<String?>? sub;
     var generation = 0;
@@ -86,7 +85,7 @@ class LocalMessageStore {
       final rows = await _db.rawQuery(
         'SELECT * FROM messages WHERE room_id = ? '
         'ORDER BY seq IS NULL DESC, seq DESC, ts DESC LIMIT ?',
-        [roomId, limit.value],
+        [roomId, limit],
       );
       if (my == generation && !out.isClosed) out.add(rows.map(Message.fromRow).toList()); // 丟掉過期的查詢結果
     }
@@ -95,11 +94,9 @@ class LocalMessageStore {
       onListen: () {
         emit();
         sub = _messageChanges.stream.where((r) => r == null || r == roomId).listen((_) => emit());
-        limit.addListener(emit);
       },
       onCancel: () {
         sub?.cancel();
-        limit.removeListener(emit);
       },
     );
     return out.stream;
