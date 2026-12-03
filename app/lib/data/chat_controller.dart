@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config.dart';
@@ -8,32 +8,56 @@ import '../models/connection_status.dart';
 import '../models/message.dart';
 import 'chat_socket.dart';
 
-/// 聊天室的大腦：UI 只跟它說話。連線細節交給 [ChatSocket]。
-class ChatController {
-  ChatController({required this.me}) : socket = ChatSocket(wsUrl(me));
+/// 聊天室畫面需要的狀態（連線狀態 + 訊息列表，最新在前）
+class ChatState {
+  const ChatState({this.status = ConnectionStatus.disconnected, this.messages = const []});
+
+  /// 連線狀態：從 [ChatSocket.status] 轉過來（連線橫幅已經接好）
+  final ConnectionStatus status;
+
+  /// 訊息列表，最新在前（index 0 是最新一則）
+  final List<Message> messages;
+
+  ChatState copyWith({ConnectionStatus? status, List<Message>? messages}) {
+    return ChatState(status: status ?? this.status, messages: messages ?? this.messages);
+  }
+}
+
+/// 聊天室的大腦：UI 只透過 Riverpod Provider 跟它互動。連線細節交給 [ChatSocket]。
+class ChatController extends Notifier<ChatState> {
+  ChatController(this.me);
 
   /// 我的名字（也是連線身分）
   final String me;
-  final ChatSocket socket;
 
-  /// 連線狀態：直接用 socket 的（連線橫幅已經接好）
-  ValueNotifier<ConnectionStatus> get status => socket.status;
+  late ChatSocket socket;
 
   static const ackTimeout = Duration(seconds: 5);
 
-  final _list = <Message>[]; // 最新在前
-  final _out = StreamController<List<Message>>.broadcast();
   final _ackTimers = <String, Timer>{};
   final _uuid = const Uuid();
-  StreamSubscription<Map<String, dynamic>>? _sub;
 
-  /// 訊息列表，最新在前（index 0 是最新一則）
-  Stream<List<Message>> get messages => _out.stream;
-
-  void connect() {
-    _sub = socket.events.listen(_onEvent);
-    socket.connect();
+  @override
+  ChatState build() {
+    final socket = this.socket = ChatSocket(wsUrl(me));
+    // socket.status 是 ValueNotifier：監聽它，轉成 state.status
+    void onStatus() => state = state.copyWith(status: socket.status.value);
+    socket.status.addListener(onStatus);
+    final sub = socket.events.listen(_onEvent);
+    ref.onDispose(() {
+      for (final t in _ackTimers.values) {
+        t.cancel();
+      }
+      socket.status.removeListener(onStatus);
+      sub.cancel();
+      socket.dispose();
+    });
+    // 等 build() 回傳初始 state 後再開始連線，避免在 build() 內同步修改 state
+    Future.microtask(connect);
+    return const ChatState();
   }
+
+  void connect() => socket.connect();
 
   // ───────────── 發送：Optimistic UI + ACK + 冪等 ─────────────
 
@@ -45,8 +69,7 @@ class ChatController {
       ts: DateTime.now().millisecondsSinceEpoch,
       status: MessageStatus.sending,
     );
-    _list.insert(0, msg); // 不等 Server，先上螢幕
-    _emit();
+    _setMessages([msg, ...state.messages]); // 不等 Server，先上螢幕
     _transmit(msg);
   }
 
@@ -76,36 +99,34 @@ class ChatController {
         _update(id, (m) => m.copyWith(status: MessageStatus.sent, seq: json['seq'] as int, ts: json['ts'] as int));
       case 'message':
         final msg = Message.fromServer(json);
-        if (_list.any((m) => m.clientMsgId == msg.clientMsgId)) return;
-        _list.insert(0, msg);
-        _emit();
+        if (state.messages.any((m) => m.clientMsgId == msg.clientMsgId)) return;
+        _setMessages([msg, ...state.messages]);
     }
   }
 
   /// O(n) 找到那一筆並替換（延伸：訊息很多時改用 Map 索引）
   void _update(String clientMsgId, Message Function(Message) change) {
-    final i = _list.indexWhere((m) => m.clientMsgId == clientMsgId);
+    final i = state.messages.indexWhere((m) => m.clientMsgId == clientMsgId);
     if (i < 0) return;
-    _list[i] = change(_list[i]);
-    _emit();
+    final next = [...state.messages];
+    next[i] = change(next[i]);
+    _setMessages(next);
   }
 
-  /// 排序只信 Server 的 seq；還沒拿到 seq 的（自己剛送出的）排最前面
-  void _emit() {
-    _list.sort((a, b) {
-      if (a.seq == null && b.seq == null) return b.ts.compareTo(a.ts);
-      if (a.seq == null || b.seq == null) return a.seq == null ? -1 : 1;
-      return b.seq!.compareTo(a.seq!);
-    });
-    _out.add(List.unmodifiable(_list));
-  }
-
-  void dispose() {
-    for (final t in _ackTimers.values) {
-      t.cancel();
-    }
-    _sub?.cancel();
-    socket.dispose();
-    _out.close();
+  /// 排序只信 Server 的 seq；還沒拿到 seq 的（自己剛送出的）排最前面。
+  /// 一律產生新 List 寫回 state（不可就地改，否則 Riverpod 不會通知）
+  void _setMessages(List<Message> list) {
+    final sorted = [...list]
+      ..sort((a, b) {
+        if (a.seq == null && b.seq == null) return b.ts.compareTo(a.ts);
+        if (a.seq == null || b.seq == null) return a.seq == null ? -1 : 1;
+        return b.seq!.compareTo(a.seq!);
+      });
+    state = state.copyWith(messages: sorted);
   }
 }
+
+/// 以使用者名稱為參數的聊天室 Controller Provider（autoDispose：離開聊天頁自動清理）
+final chatControllerProvider = NotifierProvider.autoDispose.family<ChatController, ChatState, String>(
+  ChatController.new,
+);

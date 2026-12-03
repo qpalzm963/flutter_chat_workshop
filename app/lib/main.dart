@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
 import 'ui/chat_page.dart';
 
 void main() {
-  runApp(const ChatWorkshopApp());
+  runApp(const ProviderScope(child: ChatWorkshopApp()));
 }
 
 class ChatWorkshopApp extends StatelessWidget {
@@ -34,7 +35,7 @@ class _NamePageState extends State<NamePage> {
   @override
   void initState() {
     super.initState();
-    // 帶了 --dart-define=USER 就直接進聊天頁；按返回會回到這頁，聊天頁的 dispose() 才會被呼叫
+    // 帶了 --dart-define=USER 就直接進聊天頁；按返回會回到這頁，聊天頁的 Provider 才會 autoDispose
     if (presetUser.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _enter());
   }
 
