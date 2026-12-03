@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
-import 'data/local_message_store.dart';
+import 'data/chat_controller.dart';
 import 'ui/chat_page.dart';
 
 void main() {
-  runApp(const ChatWorkshopApp());
+  runApp(const ProviderScope(child: ChatWorkshopApp()));
 }
 
 class ChatWorkshopApp extends StatelessWidget {
@@ -35,7 +36,7 @@ class _NamePageState extends State<NamePage> {
   @override
   void initState() {
     super.initState();
-    // 帶了 --dart-define=USER 就直接進聊天頁；按返回會回到這頁，聊天頁的 dispose() 才會被呼叫
+    // 帶了 --dart-define=USER 就直接進聊天頁；按返回會回到這頁，聊天頁的 Provider 才會 autoDispose
     if (presetUser.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _enter());
   }
 
@@ -79,31 +80,21 @@ class _NamePageState extends State<NamePage> {
   }
 }
 
-/// 先開好本地 DB，再進聊天頁
-class _Boot extends StatefulWidget {
+/// 先開好本地 DB，再進聊天頁。
+/// 這個頁面一直 watch 著 store：只要它還在 Navigator 裡，DB 就不會被 autoDispose 掉
+class _Boot extends ConsumerWidget {
   const _Boot({required this.user});
 
   final String user;
 
   @override
-  State<_Boot> createState() => _BootState();
-}
-
-class _BootState extends State<_Boot> {
-  LocalMessageStore? _store;
-
-  @override
-  void initState() {
-    super.initState();
-    LocalMessageStore.open(widget.user).then((store) {
-      if (mounted) setState(() => _store = store);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = _store;
-    if (store == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    return ChatPage(me: widget.user, store: store);
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref
+        .watch(localMessageStoreProvider(user))
+        .when(
+          data: (_) => ChatPage(me: user),
+          loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+          error: (e, _) => Scaffold(body: Center(child: Text('啟動失敗：$e'))),
+        );
   }
 }

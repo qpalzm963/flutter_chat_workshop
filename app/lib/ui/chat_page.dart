@@ -1,26 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/chat_controller.dart';
-import '../data/local_message_store.dart';
 import '../models/message.dart';
 import 'chat_input.dart';
 import 'connection_banner.dart';
 import 'loading_older_indicator.dart';
 import 'message_bubble.dart';
 
-class ChatPage extends StatefulWidget {
-  const ChatPage({super.key, required this.me, required this.store});
+class ChatPage extends ConsumerStatefulWidget {
+  const ChatPage({super.key, required this.me});
 
   final String me;
-  final LocalMessageStore store;
 
   @override
-  State<ChatPage> createState() => _ChatPageState();
+  ConsumerState<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
-  late final ChatController _chat;
-  late final Stream<List<Message>> _messages;
+class _ChatPageState extends ConsumerState<ChatPage> {
   final _scroll = ScrollController();
 
   Message? _newest;
@@ -32,14 +29,14 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
-    _chat = ChatController(me: widget.me, store: widget.store)..connect();
-    _messages = _chat.messages;
     _scroll.addListener(_onScroll);
   }
 
   void _onScroll() {
     // reverse 列表的「頂部」是 maxScrollExtent：快到頂就拉舊訊息
-    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) _chat.loadOlder();
+    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 300) {
+      ref.read(chatControllerProvider(widget.me).notifier).loadOlder();
+    }
     if (_hasUnseen && _isAtBottom) setState(() => _hasUnseen = false);
   }
 
@@ -63,51 +60,47 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _send(String text) {
-    _chat.send(text);
+    ref.read(chatControllerProvider(widget.me).notifier).send(text);
     _scrollToBottom();
   }
 
   @override
   void dispose() {
-    _chat.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final list = ref.watch(messagesProvider(widget.me)).value ?? const <Message>[]; // 最新在前，直接畫
+    final loadingOlder = ref.watch(chatControllerProvider(widget.me).select((s) => s.loadingOlder));
+    _onNewList(list);
+
     return Scaffold(
       appBar: AppBar(title: Text('聊天室（${widget.me}）')),
       body: Column(
         children: [
-          ConnectionBanner(status: _chat.status),
+          ConnectionBanner(me: widget.me),
           Expanded(
             child: Stack(
               children: [
-                StreamBuilder<List<Message>>(
-                  stream: _messages,
-                  builder: (context, snap) {
-                    final list = snap.data ?? const <Message>[]; // 最新在前，直接畫
-                    _onNewList(list);
-                    return ListView.builder(
-                      controller: _scroll,
-                      reverse: true, // Bottom-anchored：index 0 = 最新 = 最底
-                      itemCount: list.length + 1, // 最後一個（最上面）是載入中轉圈
-                      itemBuilder: (context, i) {
-                        if (i == list.length) return LoadingOlderIndicator(loading: _chat.loadingOlder);
-                        final m = list[i];
-                        final isMine = m.sender == widget.me;
-                        return MessageBubble(
-                          key: ValueKey(m.clientMsgId),
-                          sender: m.sender,
-                          text: m.text,
-                          ts: m.ts,
-                          seq: m.seq,
-                          isMine: isMine,
-                          status: isMine ? m.status : null,
-                          onRetry: () => _chat.retry(m),
-                        );
-                      },
+                ListView.builder(
+                  controller: _scroll,
+                  reverse: true, // Bottom-anchored：index 0 = 最新 = 最底
+                  itemCount: list.length + 1, // 最後一個（最上面）是載入中轉圈
+                  itemBuilder: (context, i) {
+                    if (i == list.length) return LoadingOlderIndicator(loading: loadingOlder);
+                    final m = list[i];
+                    final isMine = m.sender == widget.me;
+                    return MessageBubble(
+                      key: ValueKey(m.clientMsgId),
+                      sender: m.sender,
+                      text: m.text,
+                      ts: m.ts,
+                      seq: m.seq,
+                      isMine: isMine,
+                      status: isMine ? m.status : null,
+                      onRetry: () => ref.read(chatControllerProvider(widget.me).notifier).retry(m),
                     );
                   },
                 ),
