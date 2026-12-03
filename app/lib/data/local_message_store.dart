@@ -31,6 +31,8 @@ class LocalMessageStore {
         await db.execute('CREATE INDEX idx_messages_seq ON messages(seq)');
       },
     );
+    // TODO(第 5 堂) ⑤ 打開 DB 時，把殘留的 sending 改成 failed
+    //   提示：DB 打開後執行一次 UPDATE，把 status 是 sending 的改成 failed。
     return LocalMessageStore._(db);
   }
 
@@ -48,26 +50,27 @@ class LocalMessageStore {
     return rows.map(Message.fromRow).toList();
   }
 
-  // TODO(第 5 堂) ② 下面每個寫入方法寫完之後，都要發出「資料變了」的通知（_changes.add(null)）
+  // TODO(第 5 堂) ② 寫 store 的四個寫入方法，每個寫完都發 _changes.add(null)
+  //   提示：insertPending、upsertFromServer、markSent、updatePendingStatus
 
   /// 樂觀更新：先寫一筆 sending
   Future<void> insertPending(Message m) async {
-    // TODO(第 5 堂)
+    // TODO(第 5 堂) ②
   }
 
   /// WS 廣播 —— 之後的歷史分頁、斷線補洞也都走這個入口。
   /// 同一個 client_msg_id 重複寫入只會更新，不會多一筆。
   Future<void> upsertFromServer(List<Message> messages) async {
-    // TODO(第 5 堂) ② INSERT … ON CONFLICT(client_msg_id) DO UPDATE
+    // TODO(第 5 堂) ② upsert：INSERT … ON CONFLICT(client_msg_id) DO UPDATE
   }
 
   /// 收到 ACK：補上 seq 並轉為 sent
   Future<void> markSent(String clientMsgId, {required int seq, required int ts}) async {
-    // TODO(第 5 堂)
+    // TODO(第 5 堂) ②
   }
 
   /// 改「還沒成功」的訊息狀態（逾時 → failed、重試 → sending）；已經 sent 的不能被改回去
   Future<void> updatePendingStatus(String clientMsgId, MessageStatus status) async {
-    // TODO(第 5 堂)
+    // TODO(第 5 堂) ② 已經 sent 的，不能被改回 sending 或 failed
   }
 }
