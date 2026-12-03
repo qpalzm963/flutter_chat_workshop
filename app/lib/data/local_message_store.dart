@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -31,9 +30,10 @@ class LocalMessageStore {
            status TEXT NOT NULL)''',
       'CREATE INDEX idx_messages_seq ON messages(seq)',
     ],
-    // TODO(第 8 堂) ① 加上第 2 版：messages 加 room_id（＋索引）、新增 rooms 表（欄位見 Room.toRow）。
-    //   舊訊息還不知道屬於哪個房間：先給一個預設值，等第一次拿到房間列表再歸到 assigned_room_id。
-    //   加了 2 之後版本號自動變成 2，已經是第 1 版的 DB 會跑 onUpgrade。
+    // TODO(第 8 堂) ① DB 升版：在 _migrations 加上第 2 版
+    //   這裡：messages 加 room_id（＋索引）、新增 rooms 表（欄位見 Room.toRow）。
+    //   提示：版本號就是 _migrations 的長度，加了 2 就會自動跑 onUpgrade。
+    //   舊訊息的 room_id 先給什麼？什麼時候才知道它屬於哪一間？
   };
 
   /// 每個名字一個 DB 檔：同一台模擬器換名字登入不會混到別人的資料
@@ -62,18 +62,20 @@ class LocalMessageStore {
     return LocalMessageStore._(db);
   }
 
-  // TODO(第 8 堂) ③ 下面的查詢、分頁、補洞都要加上房間條件（room_id）
+  // TODO(第 8 堂) ③ Message 加 roomId，送出帶 room_id；查詢、分頁、補洞都加房間條件
+  //   這裡：下面的查詢、分頁、補洞都要加上房間條件（room_id）
+  //   提示：syncCursor、oldestSeq、count……一個一個檢查。有沒有哪一個查詢，不應該加房間條件？
 
   /// 本地查詢視窗：只撈最新 [limit] 則，最新在前（index 0），配合 reverse 列表。
-  /// 還沒拿到 seq 的（自己剛送出的）排最前面。limit 變大或 DB 變動都會重新查詢。
-  Stream<List<Message>> watchMessages(ValueListenable<int> limit) {
+  /// 還沒拿到 seq 的（自己剛送出的）排最前面。DB 變動會重新查詢；limit 變大由呼叫端（Provider）重新訂閱。
+  Stream<List<Message>> watchMessages(int limit) {
     late final StreamController<List<Message>> out;
     StreamSubscription<void>? sub;
     var generation = 0;
     Future<void> emit() async {
       final my = ++generation;
       final rows = await _db.rawQuery('SELECT * FROM messages ORDER BY seq IS NULL DESC, seq DESC, ts DESC LIMIT ?', [
-        limit.value,
+        limit,
       ]);
       if (my == generation && !out.isClosed) out.add(rows.map(Message.fromRow).toList()); // 丟掉過期的查詢結果
     }
@@ -82,11 +84,9 @@ class LocalMessageStore {
       onListen: () {
         emit();
         sub = _changes.stream.listen((_) => emit());
-        limit.addListener(emit);
       },
       onCancel: () {
         sub?.cancel();
-        limit.removeListener(emit);
       },
     );
     return out.stream;
@@ -192,4 +192,9 @@ class LocalMessageStore {
     await _db.insert('rooms', room.toRow(), conflictAlgorithm: ConflictAlgorithm.ignore);
     _roomChanges.add(null);
   }
+
+  // TODO(第 8 堂) ④ 房間列表：連上就 GET /rooms 寫進 DB；收到 room_added 就新增；新訊息更新預覽
+  //   這裡：upsertRooms（GET /rooms 與 room_added：Server 說了算）、updatePreview（新訊息更新該房預覽）、
+  //   adoptLegacyMessages（第一次拿到房間列表時，把舊訊息歸到 assigned_room_id）
+  //   提示：預覽只能往前走：晚到的舊訊息，不能蓋掉比較新的那一句。
 }

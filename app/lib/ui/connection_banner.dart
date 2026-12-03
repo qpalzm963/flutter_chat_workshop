@@ -1,33 +1,31 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/chat_service.dart';
 import '../models/connection_status.dart';
 
-class ConnectionBanner extends StatelessWidget {
-  const ConnectionBanner({super.key, required this.status});
+class ConnectionBanner extends ConsumerWidget {
+  const ConnectionBanner({super.key, required this.me});
 
-  final ValueNotifier<ConnectionStatus> status;
+  final String me;
 
   @override
-  Widget build(BuildContext context) {
-    return ValueListenableBuilder(
-      valueListenable: status,
-      builder: (context, s, _) {
-        if (s == ConnectionStatus.connected) return const SizedBox.shrink();
-        final (text, color) = switch (s) {
-          ConnectionStatus.connecting => ('連線中…', Colors.orange),
-          _ => ('已斷線，自動重連中…', Colors.red),
-        };
-        return Container(
-          width: double.infinity,
-          color: color,
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white),
-          ),
-        );
-      },
+  Widget build(BuildContext context, WidgetRef ref) {
+    final status = ref.watch(connectionStatusProvider(me));
+    if (status == ConnectionStatus.connected) return const SizedBox.shrink();
+    final (text, color) = switch (status) {
+      ConnectionStatus.connecting => ('連線中…', Colors.orange),
+      _ => ('已斷線，自動重連中…', Colors.red),
+    };
+    return Container(
+      width: double.infinity,
+      color: color,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: Colors.white),
+      ),
     );
   }
 }

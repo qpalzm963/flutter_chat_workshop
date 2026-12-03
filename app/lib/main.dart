@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
-import 'data/local_message_store.dart';
+import 'data/chat_service.dart';
 import 'ui/chat_page.dart';
 
 void main() {
-  runApp(const ChatWorkshopApp());
+  runApp(const ProviderScope(child: ChatWorkshopApp()));
 }
 
 class ChatWorkshopApp extends StatelessWidget {
@@ -79,33 +80,24 @@ class _NamePageState extends State<NamePage> {
   }
 }
 
-// TODO(第 8 堂) ② 開好 DB 之後建立 App 層級的 ChatService（..start()），改進房間列表 RoomListPage
+// TODO(第 8 堂) ② 連線搬到 App 層級：ChatService 管 ACK / 逾時 / 補送，ChatController 每房一個
+//   這裡：改進房間列表 RoomListPage(me: user)（開 DB、建立 ChatService 並 start() 已由 chatServiceProvider 做好）
 
-/// 先開好本地 DB，再進聊天頁
-class _Boot extends StatefulWidget {
+/// 開 DB、建立 App 層級的唯一連線（chatServiceProvider），然後進聊天頁。
+/// 這個頁面一直 watch 著 service：只要它還在 Navigator 裡，連線就不會被 autoDispose 掉
+class _Boot extends ConsumerWidget {
   const _Boot({required this.user});
 
   final String user;
 
   @override
-  State<_Boot> createState() => _BootState();
-}
-
-class _BootState extends State<_Boot> {
-  LocalMessageStore? _store;
-
-  @override
-  void initState() {
-    super.initState();
-    LocalMessageStore.open(widget.user).then((store) {
-      if (mounted) setState(() => _store = store);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = _store;
-    if (store == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    return ChatPage(me: widget.user, store: store);
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref
+        .watch(chatServiceProvider(user))
+        .when(
+          data: (_) => ChatPage(me: user),
+          loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+          error: (e, _) => Scaffold(body: Center(child: Text('啟動失敗：$e'))),
+        );
   }
 }
