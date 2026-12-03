@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'config.dart';
 import 'data/chat_service.dart';
-import 'data/local_message_store.dart';
 import 'ui/room_list_page.dart';
 
 void main() {
-  runApp(const ChatWorkshopApp());
+  runApp(const ProviderScope(child: ChatWorkshopApp()));
 }
 
 class ChatWorkshopApp extends StatelessWidget {
@@ -80,37 +80,21 @@ class _NamePageState extends State<NamePage> {
   }
 }
 
-/// 開 DB、建立 App 層級的唯一連線，然後進房間列表
-class _Boot extends StatefulWidget {
+/// 開 DB、建立 App 層級的唯一連線（chatServiceProvider），然後進房間列表。
+/// 這個頁面一直 watch 著 service：只要它還在 Navigator 裡，連線就不會被 autoDispose 掉
+class _Boot extends ConsumerWidget {
   const _Boot({required this.user});
 
   final String user;
 
   @override
-  State<_Boot> createState() => _BootState();
-}
-
-class _BootState extends State<_Boot> {
-  ChatService? _service;
-
-  @override
-  void initState() {
-    super.initState();
-    LocalMessageStore.open(widget.user).then((store) {
-      if (mounted) setState(() => _service = ChatService(me: widget.user, store: store)..start());
-    });
-  }
-
-  @override
-  void dispose() {
-    _service?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final service = _service;
-    if (service == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    return RoomListPage(service: service);
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ref
+        .watch(chatServiceProvider(user))
+        .when(
+          data: (_) => RoomListPage(me: user),
+          loading: () => const Scaffold(body: Center(child: CircularProgressIndicator())),
+          error: (e, _) => Scaffold(body: Center(child: Text('啟動失敗：$e'))),
+        );
   }
 }

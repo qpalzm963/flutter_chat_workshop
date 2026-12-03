@@ -1,27 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../data/chat_service.dart';
 import '../models/room.dart';
 import 'chat_page.dart';
 import 'connection_banner.dart';
 
-class RoomListPage extends StatefulWidget {
-  const RoomListPage({super.key, required this.service});
+class RoomListPage extends ConsumerStatefulWidget {
+  const RoomListPage({super.key, required this.me});
 
-  final ChatService service;
+  final String me;
 
   @override
-  State<RoomListPage> createState() => _RoomListPageState();
+  ConsumerState<RoomListPage> createState() => _RoomListPageState();
 }
 
-class _RoomListPageState extends State<RoomListPage> {
-  late final Stream<List<Room>> _rooms = widget.service.store.watchRooms();
+class _RoomListPageState extends ConsumerState<RoomListPage> {
+  String get _me => widget.me;
 
-  String get _me => widget.service.me;
+  ChatService get _service => ref.read(chatServiceProvider(_me)).requireValue;
 
   void _open(Room room) => Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => ChatPage(service: widget.service, room: room),
+      builder: (_) => ChatPage(me: _me, room: room),
     ),
   );
 
@@ -29,7 +30,7 @@ class _RoomListPageState extends State<RoomListPage> {
   Future<void> _newDm() async {
     final List<String> online;
     try {
-      online = (await widget.service.api.fetchOnlineUsers()).where((u) => u != _me).toList();
+      online = (await _service.api.fetchOnlineUsers()).where((u) => u != _me).toList();
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('拿不到在線名單')));
       return;
@@ -51,32 +52,28 @@ class _RoomListPageState extends State<RoomListPage> {
     );
     if (other == null) return;
     final id = Room.dmId(_me, other);
-    await widget.service.store.ensureRoom(Room(id: id, name: id, kind: 'dm', members: [_me, other]..sort()));
-    final room = await widget.service.store.room(id);
+    await _service.store.ensureRoom(Room(id: id, name: id, kind: 'dm', members: [_me, other]..sort()));
+    final room = await _service.store.room(id);
     if (room != null && mounted) _open(room);
   }
 
   @override
   Widget build(BuildContext context) {
+    final rooms = ref.watch(roomsProvider(_me)).value ?? const <Room>[];
     return Scaffold(
       appBar: AppBar(title: Text('聊天室（$_me）')),
       floatingActionButton: FloatingActionButton(tooltip: '私聊', onPressed: _newDm, child: const Icon(Icons.edit)),
       body: Column(
         children: [
-          ConnectionBanner(status: widget.service.socket.status),
+          ConnectionBanner(me: _me),
           Expanded(
-            child: StreamBuilder<List<Room>>(
-              stream: _rooms,
-              builder: (context, snap) {
-                final rooms = snap.data ?? const <Room>[];
-                if (rooms.isEmpty) return const Center(child: Text('還沒有房間'));
-                return ListView.separated(
-                  itemCount: rooms.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, i) => _RoomTile(room: rooms[i], me: _me, onTap: () => _open(rooms[i])),
-                );
-              },
-            ),
+            child: rooms.isEmpty
+                ? const Center(child: Text('還沒有房間'))
+                : ListView.separated(
+                    itemCount: rooms.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) => _RoomTile(room: rooms[i], me: _me, onTap: () => _open(rooms[i])),
+                  ),
           ),
         ],
       ),
@@ -100,7 +97,8 @@ class _RoomTile extends StatelessWidget {
       _ => Icons.group,
     };
     final preview = room.lastText == null ? '還沒有訊息' : '${room.lastSender}：${room.lastText}';
-    // TODO(第 9 堂) ③ 右邊顯示未讀數（Badge）
+    // TODO(第 9 堂) ③ 房間列表的未讀數：Room.unread + Badge
+    //   這裡：右邊顯示未讀數（Badge）
     return ListTile(
       leading: CircleAvatar(child: Icon(icon)),
       title: Text(room.titleFor(me)),

@@ -27,7 +27,9 @@ class Room {
   /// 我的已讀水位線
   final int myReadSeq;
 
-  // TODO(第 9 堂) ③ 未讀數 = 房間最新 seq − 我的水位線（不能是負的）
+  // TODO(第 9 堂) ③ 房間列表的未讀數：Room.unread + Badge
+  //   這裡：未讀數 = 房間最新 seq − 我的水位線（不能是負的）
+  //   提示：減出來可能是負的嗎？超過 999 要怎麼顯示？
 
   /// 私聊顯示對方名字
   String titleFor(String me) => kind == 'dm' ? members.firstWhere((m) => m != me, orElse: () => name) : name;

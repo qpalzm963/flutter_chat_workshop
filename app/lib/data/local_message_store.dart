@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -86,8 +85,8 @@ class LocalMessageStore {
   // ───────────────────────── 訊息 ─────────────────────────
 
   /// 本地查詢視窗：只撈最新 [limit] 則，最新在前（index 0），配合 reverse 列表。
-  /// 還沒拿到 seq 的（自己剛送出的）排最前面。limit 變大或 DB 變動都會重新查詢。
-  Stream<List<Message>> watchMessages(String roomId, ValueListenable<int> limit) {
+  /// 還沒拿到 seq 的（自己剛送出的）排最前面。DB 變動會重新查詢；limit 變大由呼叫端（Provider）重新訂閱。
+  Stream<List<Message>> watchMessages(String roomId, int limit) {
     late final StreamController<List<Message>> out;
     StreamSubscription<String?>? sub;
     var generation = 0;
@@ -96,7 +95,7 @@ class LocalMessageStore {
       final rows = await _db.rawQuery(
         'SELECT * FROM messages WHERE room_id = ? '
         'ORDER BY seq IS NULL DESC, seq DESC, ts DESC LIMIT ?',
-        [roomId, limit.value],
+        [roomId, limit],
       );
       if (my == generation && !out.isClosed) out.add(rows.map(Message.fromRow).toList()); // 丟掉過期的查詢結果
     }
@@ -105,11 +104,9 @@ class LocalMessageStore {
       onListen: () {
         emit();
         sub = _messageChanges.stream.where((r) => r == null || r == roomId).listen((_) => emit());
-        limit.addListener(emit);
       },
       onCancel: () {
         sub?.cancel();
-        limit.removeListener(emit);
       },
     );
     return out.stream;
@@ -229,7 +226,9 @@ class LocalMessageStore {
   }
 
   /// GET /rooms 與 room_added：Server 說了算
-  // TODO(第 9 堂) ② 房間 JSON 裡的 reads（每個人的已讀位置）也要寫進 reads 表，並通知 _readChanges
+  // TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
+  //   這裡：房間 JSON 裡的 reads（每個人的已讀位置）也要寫進 reads 表，並通知 _readChanges
+  //   提示：GET /rooms 回來的 reads（每個人讀到哪）也要寫進去。
   Future<void> upsertRooms(List<Map<String, dynamic>> json) async {
     final batch = _db.batch();
     for (final j in json) {
@@ -270,8 +269,12 @@ class LocalMessageStore {
     }
   }
 
-  // TODO(第 9 堂) ② setRead：Server 推來的已讀事件寫進 reads；是我自己的就同時更新 rooms.my_read_seq
-  // TODO(第 9 堂) ① advanceMyRead：我的水位線只能前進
+  // TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
+  //   這裡：setRead：Server 推來的已讀事件寫進 reads；是我自己的就同時更新 rooms.my_read_seq
+  //   提示：收到的 read 是自己的呢？講師把你的水位線設回去的時候，要不要照收？
+  // TODO(第 9 堂) ① 回報已讀：可見最大 seq → Debounce 500ms → {"type":"read","room_id","seq"}
+  //   這裡：advanceMyRead：我的水位線只能前進（回傳有沒有前進）
+  //   提示：水位線只能往前推：在哪幾個地方擋？送不出去（斷線）的話，本地水位線要不要先前進？
 
   Future<int?> _scalar(String sql, [List<Object?>? args]) async => Sqflite.firstIntValue(await _db.rawQuery(sql, args));
 }
