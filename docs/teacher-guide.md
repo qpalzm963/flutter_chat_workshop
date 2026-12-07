@@ -13,8 +13,8 @@ cd server
 dart run server.dart --admin=Vince   # 名字會記在 server/state.json，之後只要 dart run server.dart
 ```
 
-- `--admin=<名字>`：填入講師自己的暱稱。用同名登入 App 後，可在聊天室直接對特定學員下指令（例如 `/drop Amy`、`/zombie @all`）。
-- `--data=state.json`：**跨週上課必帶**。會持久化儲存訊息、房間、分房、已讀水位線、行為等級與全域延遲（注意：已存檔時，存檔內的行為等級與延遲會覆蓋啟動參數）。
+- `--admin=<名字>`：填入講師自己的暱稱，帶過一次就會記住。用同名、從 Server 這台電腦的模擬器登入 App 後，可在聊天室直接對特定學員下指令（例如 `/drop Amy`、`/zombie @all`）。
+- 存檔：預設自動存到 `server/state.json`（訊息、房間、分房、已讀水位線、行為等級、全域延遲、講師名字），跨週重開會接續。已存檔時，存檔內的行為等級與延遲會覆蓋啟動參數。臨時測試不想存檔可加 `--no-data`。
 - 課前自檢（不需先開 Server）：`cd server && dart run smoke_test.dart`，看到 `ALL PASSED ✅` 即可。
 
 ### 2. 控制台介面四個重點區域
