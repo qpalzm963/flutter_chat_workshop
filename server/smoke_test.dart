@@ -229,6 +229,24 @@ Future<void> _run() async {
   _check((await a5.next('ack'))['seq'] == 7, '重啟後 seq 接續（不從 1 重來）');
   a5.sendMsg('id-r0', 'r0', roomId: gid);
   _check((await a5.next('ack'))['seq'] == 2, '重啟後冪等表還在（舊 client_msg_id 回原本的 seq）');
+
+  // ── 第 9 堂：換房後已讀 N 不含離開者 ──
+  Map<String, dynamic> pairOf(Map<String, dynamic> j) =>
+      (j['rooms'] as List).cast<Map<String, dynamic>>().firstWhere((r) => r['id'] == pairId);
+  a5.send({'type': 'read', 'room_id': pairId, 'seq': 1});
+  await a5.next('read');
+  _check((pairOf(await _getJson('/rooms?user=Bob'))['reads'] as Map).containsKey('Amy'), '換房前：Amy 的已讀在兩兩一組房');
+  await _admin({'action': 'assign', 'mode': 'private'}); // 只有 Amy 在線 → 只有 Amy 搬回私人房
+  final pairAfter = pairOf(await _getJson('/rooms?user=Bob'));
+  _check(!(pairAfter['members'] as List).contains('Amy') && !(pairAfter['reads'] as Map).containsKey('Amy'),
+      '換房後：GET /rooms 的 reads 不含已離開的 Amy（已讀 N 不會算到她）');
+  final b3 = await _Client.connect('Bob');
+  final a6 = await _Client.connect('Amy-2');
+  a6.send({'type': 'read', 'room_id': pairId, 'seq': 1});
+  _check((await b3.next('read'))['user'] == 'Amy-2', '移除前：Bob 收到 Amy-2 的已讀');
+  await _admin({'action': 'remove', 'user': 'Amy-2'});
+  final gone = await b3.next('read');
+  _check(gone['user'] == 'Amy-2' && gone['seq'] == 0 && gone['room_id'] == pairId, '有人離開房間 → 在線成員收到他的已讀歸零');
 }
 
 // ───────────────────────── helpers ─────────────────────────

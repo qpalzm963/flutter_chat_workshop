@@ -386,11 +386,25 @@ Room _privateRoom(String user) => _room('private:${_base(user)}', '${_base(user)
 void _assign(Iterable<String> users, Room room) {
   for (final user in users) {
     final old = assigned[user];
-    if (old != null && old != room.id) rooms[old]?.members.remove(user);
+    final oldRoom = rooms[old];
+    if (oldRoom != null && old != room.id) _leave(oldRoom, user);
     assigned[user] = room.id;
   }
   _dirty = true;
   _addMembers(room, users);
+}
+
+/// 離開房間：連已讀一起拿掉，並告訴還在房裡的人「他的已讀歸零」，免得已讀 N 還算到他
+void _leave(Room room, String user) {
+  final wasMember = room.members.remove(user);
+  final hadRead = room.reads.remove(user) != null;
+  if (wasMember || hadRead) _dirty = true;
+  if (!hadRead) return;
+  final ev = {'type': 'read', 'room_id': room.id, 'user': user, 'seq': 0};
+  for (final m in room.members) {
+    final c = conns[m];
+    if (c != null) _sendJson(c, ev);
+  }
 }
 
 /// 先全部加完再推 room_added，每個人拿到的成員名單才完整
@@ -656,8 +670,7 @@ void _runAdminAction(Map<String, dynamic> body) {
         blockedUntil.remove(u);
         assigned.remove(u);
         for (final r in rooms.values) {
-          r.members.remove(u);
-          r.reads.remove(u);
+          _leave(r, u);
         }
       }
       rooms.removeWhere((_, r) => r.kind == 'private' && r.members.isEmpty);
