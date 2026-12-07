@@ -153,11 +153,11 @@
 | 0–5 | 痛點演示：一般 `ListView` 進聊天室從頂部跳到底部閃一下；新訊息被鍵盤擋住 |
 | 5–20 | 觀念：Bottom-anchored vs Top-anchored；`reverse: true` 原理（index 0 在底、offset 0 就是底部，鍵盤彈起自然上推）；列表虛擬化（為什麼要 `ListView.builder`） |
 | 20–50 | 實作：① `ListView.builder(reverse: true)` ② 用 `ScrollController` 判斷是否在底部 ③ 往上翻時有新訊息 → 不拉回、顯示「有新訊息 ↓」（提示元件與顯示/隱藏邏輯都由學員自己寫）④ 點提示或自己送出 → 捲回底部 |
-| 50–60 | 驗收：進房直接在底部不閃；鍵盤上推；往上翻時鄰座傳訊息只出提示；講師灌 1000 則 + 效能圖層仍順暢 |
+| 50–60 | 驗收：進房直接在底部不閃；鍵盤上推；往上翻時鄰座傳訊息只出提示；講師灌 1000 則 + 效能圖層仍順暢（用 `flutter run --profile` 看，debug 模式的幀率不準） |
 | 延伸 | `center` key 避免插入位移；`cacheWidth` 圖片降採樣 |
 | 結尾鉤子 | 講師開「全域延遲 2 秒」→ 自己的訊息要等 2 秒才出現 →「LINE 為什麼秒出現？」引出第 4 堂 |
 
-- 排序：`ChatController` 的 Stream 直接輸出「最新在前」，第 5 堂 `ORDER BY seq DESC` 順序一致，UI 不用改
+- 排序：`ChatController` 的 Stream 直接輸出「最新在前」，第 5 堂 `ORDER BY (seq IS NULL) DESC, seq DESC, ts DESC` 順序一致（還沒有 seq 的自己的訊息排最前；只寫 `seq DESC` 的話 SQLite 會把 NULL 排到最後），UI 不用改
 - 儀表板需求：對指定房間灌 N 則訊息；全域延遲開關
 
 面試關鍵字：`Bottom-anchored vs Top-anchored`、`Layout Shift`、`List Virtualization`
