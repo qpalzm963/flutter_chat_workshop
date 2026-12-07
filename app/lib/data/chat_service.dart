@@ -91,8 +91,15 @@ class ChatService {
       case 'ack':
         final id = e['client_msg_id'] as String;
         _ackTimers.remove(id)?.cancel();
-        final m = await store.markSent(id, seq: e['seq'] as int, ts: e['ts'] as int);
-        if (m != null) await store.updatePreview(m);
+        final seq = e['seq'] as int;
+        final m = await store.markSent(id, seq: seq, ts: e['ts'] as int);
+        if (m != null) {
+          // 自己的訊息不算未讀：先把水位線推到這則再更新預覽的 last_seq，不然列表會閃一下「未讀 1」。
+          // 用 reportRead 回報給 Server（只前進）：Server 的水位線跟著前進並廣播 read，
+          // 不會出現「本地已經是 10、之後看到的 9 被當成不用回報」，對方的「已讀」才正確。
+          await reportRead(m.roomId, seq);
+          await store.updatePreview(m);
+        }
       case 'message':
         await store.updatePreview(Message.fromServer(e));
       case 'room_added':
