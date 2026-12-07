@@ -245,6 +245,8 @@ class LocalMessageStore {
           my_read_seq = MAX(my_read_seq, excluded.my_read_seq)''',
         [r.id, r.name, r.kind, r.members.join(','), r.lastSeq, r.lastSender, r.lastText, r.lastTs, r.myReadSeq],
       );
+      // Server 給的 reads 只含現在的成員：先清掉這房舊的，搬走的人才不會留在本地被算進已讀 N
+      batch.delete('reads', where: 'room_id = ?', whereArgs: [j['id']]);
       (j['reads'] as Map).forEach(
         (user, seq) => batch.insert('reads', {
           'room_id': j['id'],
