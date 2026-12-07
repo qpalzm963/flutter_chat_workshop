@@ -1095,7 +1095,7 @@ const Virtualize: Page = () => (
     </div>
     <Card style={{ marginTop: 24 }}>
       <div style={{ fontSize: 28, lineHeight: 1.6 }}>
-        驗收時講師會灌 1000 則，請打開效能圖層（<Kw>showPerformanceOverlay</Kw> 或 DevTools）看看捲動時有沒有紅色的長條。
+        驗收時講師會灌 1000 則，請打開效能圖層（<Kw>showPerformanceOverlay</Kw> 或 DevTools）看看捲動時有沒有紅色的長條。要用 <Kw>flutter run --profile</Kw> 跑，debug 模式的數字不準。
       </div>
     </Card>
   </Shell>
@@ -1421,7 +1421,11 @@ Server 維持「回音」等級，跟第 1、2 堂一樣。
 重點句：聊天室的「起點」在底部。只要起點對了，進房不用跳、鍵盤不用處理。
 
 術語
-・Top-anchored / Bottom-anchored（頂部錨定 / 底部錨定）`,
+・Top-anchored / Bottom-anchored（頂部錨定 / 底部錨定）
+
+可能被問到
+問：Web 前端也有一樣的問題嗎？
+答：有。網頁聊天室常見做法是容器用 CSS 的 flex-direction: column-reverse，概念跟 reverse: true 一樣，讓捲動的起點在底部。`,
 
   // 7 Reverse
   `【8–12 分】
@@ -1440,7 +1444,10 @@ reverse: true 不是把資料倒過來，是把捲動方向倒過來。先看手
 
 可能被問到
 問：reverse 之後，往上滑到「頂」是什麼？
-答：是 maxScrollExtent，也就是最舊的訊息。第 6 堂「快滑到頂就載入更舊的」，判斷的就是這一邊。`,
+答：是 maxScrollExtent，也就是最舊的訊息。第 6 堂「快滑到頂就載入更舊的」，判斷的就是這一邊。
+
+問：「最新在前」的順序是誰決定的？可以信嗎？
+答：第 1～3 堂靠的是收到的順序。同一條 WebSocket 上，TCP 保證 Server 送出的順序就是收到的順序，所以目前沒問題。但多裝置、重連補資料時就不能靠收到的順序了，所以 Server 每則都發一個房間內遞增的 seq，第 5 堂起改成 ORDER BY seq 排序。`,
 
   // 8 Keyboard
   `【12–15 分】
@@ -1457,7 +1464,10 @@ reverse: true 不是把資料倒過來，是把捲動方向倒過來。先看手
 
 可能被問到
 問：鍵盤彈起時，如果我正在往上翻舊訊息呢？
-答：offset 不變，你看的那幾則一樣會被往上推，但相對位置不變，不會被拉回底部。`,
+答：offset 不變，你看的那幾則一樣會被往上推，但相對位置不變，不會被拉回底部。
+
+問：把 resizeToAvoidBottomInset 設成 false 會怎樣？
+答：body 就不會變矮，鍵盤直接蓋在列表和輸入框上面，reverse 也救不了。除非你要自己用 MediaQuery 的 viewInsets 處理，聊天頁就維持預設的 true。`,
 
   // 9 Virtualize
   `【15–20 分】
@@ -1471,6 +1481,7 @@ reverse: true 不是把資料倒過來，是把捲動方向倒過來。先看手
 （→）進房：builder 只替畫面上看得到的、加上緩衝區的那十幾則呼叫 itemBuilder，綠色的就是建好的 widget。
 （→）往上捲：前面要出現的一路建起來，捲出緩衝區的被回收（虛線）。任何時候活著的 widget 都只有十幾個。
 效能圖層：MaterialApp 的 showPerformanceOverlay: true，或 DevTools 的 Performance。上面一條是 raster（GPU）執行緒、下面一條是 UI 執行緒，出現紅色長條代表那一幀超過 16ms。60Hz 螢幕每秒 60 幀，每幀時間預算（Frame Budget）只有約 16ms，超過就會掉幀。
+一定要提醒：量效能要用 flutter run --profile，最好在實機上。debug 模式本身就慢很多，模擬器又有額外負擔，就算程式寫對也會看到紅色長條，學員會以為自己寫錯。
 
 術語
 ・List Virtualization / Windowing（列表虛擬化）
@@ -1496,7 +1507,11 @@ reverse: true 不是把資料倒過來，是把捲動方向倒過來。先看手
 
 術語
 ・ScrollController
-・Threshold（門檻）`,
+・Threshold（門檻）
+
+可能被問到
+問：門檻 60 是怎麼來的？
+答：大約一則短訊息的高度，是經驗值。太小的話，回彈幾個像素就被當成不在底部；太大的話，往上翻一點點也被當成在底部，新訊息一來就被拉回去。要更準可以改成 viewport 高度的某個比例。`,
 
   // 11 MoreReq
   `【32–35 分】追加需求
@@ -1529,13 +1544,20 @@ reverse: true 不是把資料倒過來，是把捲動方向倒過來。先看手
 
 可能被問到
 問：為什麼不在 ChatController 裡判斷要不要顯示提示？
-答：「在不在底部」是畫面狀態，跟訊息資料無關。Controller 只管資料，提示屬於 UI 的狀態，放在 State 裡。`,
+答：「在不在底部」是畫面狀態，跟訊息資料無關。Controller 只管資料，提示屬於 UI 的狀態，放在 State 裡。
+
+問：比較 list.first 是不是同一則，要比什麼？
+答：參考解答用 identical 比物件參考，今天可行，因為 ChatController 只是把新訊息插到最前面，舊的 Message 物件會沿用。第 5 堂改成從 DB 查，每次查出來都是新物件，比參考就會每次都誤判成有新訊息，那時要改比穩定的 ID，例如 seq 或 client_msg_id。`,
 
   // 13 Acceptance
   `【50–55 分】驗收
 兩兩一組互傳。往上翻時讓夥伴傳，看提示有沒有出來、有沒有被拉回最底部。眼前的訊息往上移一則是正常的，驗收只看「不會被拉回最底部，只出現提示」。
-講師在儀表板灌 1000 則：房間區選房 → 數量改 1000 → 灌訊息（預設是 300，要手改；新版儀表板有「+1000」一鍵）。學員打開效能圖層快速捲動。
-提醒：灌 1000 則時，所有在房間裡的人都會收到，記憶體 List 會變很大，這也是第 5、6 堂要處理的事。`,
+講師在儀表板灌 1000 則：房間區選房 → 數量改 1000 → 灌訊息（預設是 300，要手改；新版儀表板有「+1000」一鍵）。學員用 flutter run --profile 重新跑，打開效能圖層快速捲動。還停在 debug 模式的，看到紅條先別判失敗，請他切 profile 再看一次。
+提醒：灌 1000 則時，所有在房間裡的人都會收到，記憶體 List 會變很大，這也是第 5、6 堂要處理的事。
+
+可能被問到
+問：儀表板灌 1000 則，Server 是怎麼送的？App 會不會被塞爆？
+答：Server 在迴圈裡一則一則存、一則一則透過 WebSocket 推給房間裡每個在線的人，所以 App 會連續收到 1000 個事件，每一則都讓 Stream 推一次新 List。正式產品兩邊都要防：Server 端限流，例如每人每秒最多幾則；Client 端合併更新，例如一幀最多重建一次畫面。`,
 
   // 14 Feynman
   `【55–56 分】費曼檢核
@@ -1588,7 +1610,10 @@ Q3：十幾個，看螢幕高度加上 cacheExtent 的緩衝。builder 只建看
 問：伺服器直接給縮圖不是更好？
 答：對，正式產品會兩個都做：Server 或 CDN 給不同尺寸的縮圖省流量，App 端 cacheWidth 省記憶體。點開看大圖時才載原圖。
 問：ImageCache 要不要調？
-答：PaintingBinding.instance.imageCache 可以設 maximumSize / maximumSizeBytes。先用 cacheWidth，通常就夠了。`,
+答：PaintingBinding.instance.imageCache 可以設 maximumSize / maximumSizeBytes。先用 cacheWidth，通常就夠了。
+
+問：Server 端的縮圖通常怎麼做？
+答：常見是上傳時就產生幾種尺寸，存到物件儲存，像 S3；或用影像處理服務、CDN 依網址參數即時縮圖再快取。訊息裡最好帶原圖寬高，App 在圖片下載前就能先佔好位置，不會因為圖片載入而 Layout Shift。我們的工作坊沒有圖片訊息，這是正式產品的做法。`,
 
   // 18 Hook
   `【結尾鉤子】

@@ -1043,7 +1043,7 @@ CREATE INDEX idx_messages_seq
           同一個 id 只能有一列。上一堂靠它讓 Server 去重，這堂靠它讓 DB 去重。
         </Point>
         <Point title={<><Kw>ORDER BY seq</Kw></>} tag="排序">
-          查詢照 seq 由大到小，還沒有 seq 的放最前面。跟上一堂記憶體裡的排法一樣。
+          由大到小，沒有 seq 的放最前面。SQLite 的 DESC 會把 null 排最後，要明寫。
         </Point>
         <Point title={<><Kw>seq</Kw> 可以是 null</>} tag="sending">
           自己剛送出、還沒收到 ack 的訊息，還沒有號碼。
@@ -1298,7 +1298,8 @@ Q：每一個寫入的地方都要記得改兩邊：送出、ack、逾時、重�
   `【12–15 分】
 資料表 starter 已經建好。兩個重點。
 第一，client_msg_id 是 Primary Key，主鍵。主鍵的意思是同一個值只能有一列。上一堂它讓 Server 認出重送，這堂它讓本地 DB 認出重複寫入，一個 id 用兩次。
-第二，查詢用 ORDER BY seq，由大到小，seq 是 null 的放最前面。seq 上有一個 Index，索引，就像書後面的索引頁，排序和查詢不用從頭翻到尾。
+第二，查詢照 seq 由大到小，seq 是 null 的放最前面，跟上一堂記憶體裡的排法一樣。
+這裡有個坑：SQLite 把 null 當成最小值，ORDER BY seq DESC 會把 null 排在最後，也就是還在送的訊息會跑到最舊那一端。要明寫：ORDER BY (seq IS NULL) DESC, seq DESC, ts DESC。SQLite 3.30 以上也可以寫 seq DESC NULLS FIRST，但手機上的 SQLite 版本不一定夠新，用第一種最保險。seq 上有一個 Index，索引，就像書後面的索引頁，排序和查詢不用從頭翻到尾。
 每個名字一個 DB 檔，是因為同一台模擬器可能換名字登入，不要混在一起。
 
 術語
@@ -1311,7 +1312,13 @@ Q：每一個寫入的地方都要記得改兩邊：送出、ack、逾時、重�
 答：自己剛送出的訊息還沒有 seq，是 null，不能當主鍵。client_msg_id 從送出那一刻就有，而且不會變。
 
 問：sender 為什麼不另外開一張使用者表？
-答：教學先簡化。正式產品會有使用者表，訊息只存 sender_id，顯示名稱和頭像另外查。`,
+答：教學先簡化。正式產品會有使用者表，訊息只存 sender_id，顯示名稱和頭像另外查。
+
+問：之後要加欄位怎麼辦？例如多房間要加 room_id。
+答：sqflite 的 openDatabase 有 version 參數，版本號變大時會呼叫 onUpgrade，在裡面跑 ALTER TABLE 加欄位，這叫 Schema Migration，資料庫遷移。今天的 starter 只有 version 1 和 onCreate，第 8 堂加 room_id 就會用到 onUpgrade。正式產品每一版的遷移都要留著，因為使用者可能從很舊的版本直接更新上來。
+
+問：Server 那邊的表長怎樣？
+答：工作坊的 Server 沒有資料庫，每個房間一個記憶體列表，有開存檔就每 2 秒整份寫成一個 JSON 檔。正式產品常見的設計是 messages 表用 (room_id, seq) 當主鍵或唯一索引，查歷史、補洞都走它；再加 (sender_id, client_msg_id) 唯一索引做去重。量很大的系統會改用 Cassandra 這類寬欄資料庫，用 room_id 分區、seq 排序，概念一樣。`,
 
   // 8 Upsert
   `【15–18 分】
@@ -1334,7 +1341,10 @@ excluded 指的是「這次想插入、但撞到的那一筆新資料」。我�
 答：REPLACE 的做法是先把舊的那列刪掉、再插入新的。沒帶到的欄位會被清掉，如果有外鍵或觸發器還會連帶觸發刪除。UPSERT 是原地更新，只改你指定的欄位，比較安全。
 
 問：所有手機都能用 ON CONFLICT DO UPDATE 嗎？
-答：這個語法要 SQLite 3.24 以上。sqflite 在 Android 上用的是系統內建的 SQLite，很舊的 Android 版本可能不夠新。要支援舊機，可以讓 App 自帶 SQLite（例如 sqlite3_flutter_libs），或拆成「INSERT OR IGNORE 再 UPDATE」兩步。`,
+答：這個語法要 SQLite 3.24 以上。sqflite 在 Android 上用的是系統內建的 SQLite，很舊的 Android 版本可能不夠新。要支援舊機，可以讓 App 自帶 SQLite（例如 sqlite3_flutter_libs），或拆成「INSERT OR IGNORE 再 UPDATE」兩步。
+
+問：如果以後可以編輯訊息，舊版本晚到會不會蓋掉新版本？
+答：今天不會碰到，訊息不能編輯，而且我們的 upsert 只更新 seq、ts、status，不動 text。要支援編輯，text 也要更新，這時候「誰晚到聽誰的」就會出事。做法是 Server 給每則訊息一個版本號，例如 version 或 edited_at，upsert 加條件「新的版本比較大才更新」，晚到的舊資料就蓋不掉。`,
 
   // 9 WhySqflite
   `【18–20 分】
@@ -1387,7 +1397,10 @@ updatePendingStatus 的 WHERE 要加 status != 'sent'，已經成功的不能被
 
 可能被問到
 問：為什麼不重開後自動幫他重送？
-答：可以，那就是第 7 堂的 outbox。今天先做最保守的：讓使用者看到、自己決定。`,
+答：可以，那就是第 7 堂的 outbox。今天先做最保守的：讓使用者看到、自己決定。
+
+問：如果 Server 其實早就收到、夥伴也看到了，我這邊重試後會怎樣？
+答：Server 認得同一個 client_msg_id，回的是原本那張 ack，seq 和時間都是當初那一次的。markSent 把這兩個值寫進去，那則就會從列表最上面，移回它原本該在的位置，可能在幾則新訊息的下面。這是對的，順序以 Server 為準。`,
 
   // 12 ImplB
   `【35–50 分】
@@ -1434,7 +1447,10 @@ Q3：等 ack 的 Timer 和連線都隨著 App 被殺掉而消失，那筆不可�
 
 可能被問到
 問：Buffer 裡的訊息還沒寫進 DB，App 就被殺掉怎麼辦？
-答：會掉最多 200 毫秒的訊息。但它們在 Server 上都有，第 7 堂的補洞會用 seq 找出缺的那段再拿回來。所以本地丟一點點是可以接受的。`,
+答：會掉最多 200 毫秒的訊息。但它們在 Server 上都有，第 7 堂的補洞會用 seq 找出缺的那段再拿回來。所以本地丟一點點是可以接受的。
+
+問：Server 每秒收到幾萬則，也是一則一則寫資料庫嗎？
+答：大型系統通常不會。常見做法是先寫進 Kafka 這類 Message Queue（訊息佇列），佇列確定存好就回 ack，後面再由背景程式批次寫資料庫、推送給在線的人。資料庫本身也有 Group Commit，把同一瞬間的多筆寫入合成一次落盤。原則跟今天一樣：ack 要在資料確定不會丟之後才回。`,
 
   // 16 Hook
   `【59–60 分】結尾鉤子

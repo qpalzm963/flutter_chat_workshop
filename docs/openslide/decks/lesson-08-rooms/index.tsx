@@ -1760,7 +1760,10 @@ PM 不會一次把需求講完，是一條一條加上來的。
 
 可能被問到
 問：HTTP/2 不就是一條連線多個請求？跟這個一樣嗎？
-答：概念一樣，都是 Multiplexing。HTTP/2 在協定層幫你切好；我們是在應用層自己貼 room_id、自己分。`,
+答：概念一樣，都是 Multiplexing。HTTP/2 在協定層幫你切好；我們是在應用層自己貼 room_id、自己分。
+
+問：Server 一台撐不住、要開好幾台 WebSocket 節點時，Amy 連在 A 台、Bob 連在 B 台，訊息怎麼送到？
+答：工作坊的 Server 只有一個行程，送訊息就是逐一看房間成員、找到他那條連線推出去。多台時，存好訊息後把它丟到一個 Pub/Sub，發布／訂閱的通道（例如 Redis Pub/Sub、Kafka、NATS），每台節點訂閱，只推給自己手上連著的人。另一種做法是記一張「誰連在哪台」的表，直接轉給那台。`,
 
   // 6 RecvRoute
   `【7–9 分】收：依 room_id 分給各房
@@ -1817,7 +1820,13 @@ ACK 能這樣處理，是因為 clientMsgId 本身就是全域唯一的 UUID。�
 
 可能被問到
 問：為什麼 seq 不做成全 Server 共用一個？
-答：可以，但每一間的 seq 就不再連續，第 7 堂補洞「不足一頁就停」、第 9 堂「未讀數 = 最新 seq − 讀到的位置」這些算法都靠房間內連續。以房間為單位，每間各自單純。`,
+答：可以，但每一間的 seq 就不再連續，第 7 堂補洞「不足一頁就停」、第 9 堂「未讀數 = 最新 seq − 讀到的位置」這些算法都靠房間內連續。以房間為單位，每間各自單純。
+
+問：Amy 自己在 JSON 裡填別人房間的 room_id 送出去，會怎樣？
+答：工作坊的 Server 會擋：找不到房間回「房間不存在」，不是成員回「你不在房間」，訊息不存、也不推。正式產品一樣每一則都要做成員權限檢查，而且身分要從登入時的 token 來，不能相信 Client 自己報的名字；工作坊用 ?user= 帶名字，只是為了上課方便。
+
+問：每間的 seq 由誰發？好幾台 Server 同時寫同一間，會不會撞號？
+答：工作坊的 Server 是單一行程，存訊息時直接取這間最新 seq 加 1，不會撞。正式產品常見三種：在資料庫的同一個交易裡把房間的 last_seq 加 1 再寫訊息，並對 (room_id, seq) 加唯一約束；或用 Redis 的 INCR 每間一個計數器；或讓同一間永遠由同一台處理，這叫分區（Partition）。`,
 
   // 9 RoomsFetch
   `【12–13 分】房間列表從哪來
@@ -1834,7 +1843,13 @@ ACK 能這樣處理，是因為 clientMsgId 本身就是全域唯一的 UUID。�
 
 可能被問到
 問：被踢出某個群，本地那一間要刪嗎？
-答：完成版沒有處理移除，只會新增、更新。要做就是比對 GET /rooms 回來的清單，本地多出來的標成已離開。這可以當課後延伸。`,
+答：完成版沒有處理移除，只會新增、更新。要做就是比對 GET /rooms 回來的清單，本地多出來的標成已離開。這可以當課後延伸。
+
+問：GET /rooms?user=Amy 直接帶名字，我改成 user=Bob 不就看到 Bob 的房間？
+答：在工作坊的 Server 上可以，而且拿訊息的 /rooms/{id}/messages 也沒檢查你是不是成員，這是為了上課簡化。正式產品身分一律從 token 解出來，網址上不放 user；查房間、查訊息都要先確認你是這間的成員，不是就回 403。
+
+問：一個人在幾千個房間，每次連上都拉全部不會太大？
+答：工作坊是全部回。正式產品會做增量：每間記一個更新時間或版本號，App 帶「上次同步到哪」，Server 只回這之後有變動的房間，再搭配分頁。概念跟第 7 堂的 after_seq 一樣，只是對象從訊息換成房間。`,
 
   // 10 ScenarioB
   `【13–14 分】營運追加
@@ -1862,7 +1877,10 @@ ACK 能這樣處理，是因為 clientMsgId 本身就是全域唯一的 UUID。�
 
 可能被問到
 問：那乾脆不要 room_added，App 每 10 秒問一次 GET /rooms？
-答：這叫輪詢。拉群後最慢要等 10 秒才看到，而且大家沒事也一直在問，Server 白做工。我們已經有一條 WebSocket 開著，推一則很便宜。`,
+答：這叫輪詢。拉群後最慢要等 10 秒才看到，而且大家沒事也一直在問，Server 白做工。我們已經有一條 WebSocket 開著，推一則很便宜。
+
+問：反過來，被移出房間時，Server 要做什麼？
+答：工作坊的 Server 換房時只把你從舊房成員裡拿掉，沒有推任何事件，App 列表上那間會留著。正式產品要做三件事：成員表移除、之後不再推這間的訊息給他；推一個類似 room_removed 的事件讓列表即時更新；拿歷史訊息的 API 也要檢查成員資格，不然離開了還撈得到新訊息。`,
 
   // 12 Preview
   `【16–17 分】沒開的房間
@@ -1880,7 +1898,10 @@ rooms 表裡存了一份「最後一則」，其實跟 messages 表重複了。�
 
 可能被問到
 問：不寫進 messages，那第 7 堂補洞的 cursor 會不會錯？
-答：不會，反而是對的。如果沒開的房間收到什麼就寫什麼，本地會出現「#9 有、#1～#8 沒有」的斷層；補洞的 cursor 用本地最新的別人 seq，會直接從 #9 往後補，#1～#8 就漏了。只更新預覽，messages 表裡每間都是連續的一段。`,
+答：不會，反而是對的。如果沒開的房間收到什麼就寫什麼，本地會出現「#9 有、#1～#8 沒有」的斷層；補洞的 cursor 用本地最新的別人 seq，會直接從 #9 往後補，#1～#8 就漏了。只更新預覽，messages 表裡每間都是連續的一段。
+
+問：五千人的大群，每說一句 Server 就推五千次，撐得住嗎？
+答：這叫 Fan-out，扇出：一則訊息複製給很多人。工作坊的 Server 每則都推完整內容給所有在線成員。大群常見的做法是只推摘要，例如房間 ID 和最新 seq，讓列表更新預覽和未讀；真正的訊息等使用者點進去才用 after_seq 拉，剛好就是今天的 Lazy Sync。再大一點，連摘要都會合併，幾秒推一次。`,
 
   // 13 Reconnect
   `【17–18 分】重連之後補什麼
@@ -1904,7 +1925,14 @@ rooms 表裡存了一份「最後一則」，其實跟 messages 表重複了。�
 先讓大家講。直覺做法通常是「呼叫一個建立私聊的 API，Server 回一個新的房間 ID」，兩個人同時呼叫，就會建出兩間。
 卡住的話（→）出現提示：如果房間 ID 不是 Server 發的，而是兩邊自己算出來的呢？
 
-參考答案：不會。私聊的 ID 由兩個人的名字算出來：dm: 加上兩人名字照字母排序，Amy 和 Bob 不管誰算，都是 dm:Amy:Bob。兩邊送出時帶的是同一個 room_id，Server 第一次看到就建房，第二次看到房間已經在了，直接用。同一個輸入永遠算出同一個 ID，所以不需要「建立私聊」的 API，也不會有兩個人搶著建的問題。`,
+參考答案：不會。私聊的 ID 由兩個人的名字算出來：dm: 加上兩人名字照字母排序，Amy 和 Bob 不管誰算，都是 dm:Amy:Bob。兩邊送出時帶的是同一個 room_id，Server 第一次看到就建房，第二次看到房間已經在了，直接用。同一個輸入永遠算出同一個 ID，所以不需要「建立私聊」的 API，也不會有兩個人搶著建的問題。
+
+可能被問到
+問：兩個請求同時到 Server，「查不到就建」不也會建兩次？
+答：工作坊的 Server 是單一行程、一次處理一則，查和建中間不會被插隊。正式產品多台同時跑，就要靠資料庫：私聊房以 dm:A:B 當主鍵，或對（較小的 user ID、較大的 user ID）加唯一約束（Unique Constraint），用 INSERT … ON CONFLICT DO NOTHING，撞到就表示別人剛建好，直接用那一間。
+
+問：名字裡有冒號怎麼辦？
+答：工作坊的 Server 是用冒號切開、要剛好三段，名字有冒號就會被當成格式錯誤擋掉。這也是正式產品用數字 user ID 算的另一個理由：不會含分隔符號。`,
 
   // 15 DmFlow
   `【19–20 分】私聊一輪
@@ -1926,7 +1954,10 @@ rooms 表裡存了一份「最後一則」，其實跟 messages 表重複了。�
 答：正式產品不會用名字，會用不會變的 user ID 來算，例如 dm:1024:2048。今天用名字只是因為工作坊的身分就是名字。
 
 問：Amy 開了私聊但沒送出就離開？
-答：只有 Amy 本地有這一筆，Server 上不存在，Bob 也看不到。等第一句送出才算真的建立。`,
+答：只有 Amy 本地有這一筆，Server 上不存在，Bob 也看不到。等第一句送出才算真的建立。
+
+問：那我可以私訊任何人嗎？被封鎖呢？
+答：工作坊的 Server 只檢查格式：名字有排序、有包含自己，連對方是不是存在都沒查。正式產品建私聊前至少要檢查對方存在、沒有封鎖你、隱私設定允許陌生人私訊，不符合就回錯誤，不建房。`,
 
   // 16 MigQuestion
   `【20–21 分】PM 追加：舊對話
@@ -1964,7 +1995,11 @@ PM 又來了：使用者更新到新版之後，之前跟夥伴的聊天紀錄�
 完成版的 SQL：ALTER TABLE messages ADD COLUMN room_id TEXT NOT NULL DEFAULT ''；CREATE INDEX idx_messages_room_seq ON messages(room_id, seq)；CREATE TABLE rooms，欄位照 Room.toRow：id 是主鍵，name、kind、members、last_seq、last_sender、last_text、last_ts。
 NOT NULL 一定要配 DEFAULT，不然 SQLite 不讓你對已經有資料的表加 NOT NULL 欄位。舊訊息歸位寫成 adoptLegacyMessages：UPDATE messages SET room_id = ? WHERE room_id = ''，在 ChatService 第一次拿到 GET /rooms 之後呼叫。
 ② 連線搬家：main.dart 開好 DB 之後建 ChatService 並 start()，再進 RoomListPage。第 4 堂的 send、retry、_transmit、ACK 計時器，第 7 堂的補送，全部從 ChatController 搬到 ChatService。ChatController 改成 (service, roomId)：open() 時訂閱 service.socket.events，只收 type 是 message 而且 room_id 等於自己的；離開時 dispose。
-ACK 不用看 room_id，用 clientMsgId 對就好，前面講過的 Correlation ID。`,
+ACK 不用看 room_id，用 clientMsgId 對就好，前面講過的 Correlation ID。
+
+可能被問到
+問：本地訊息很多，升版加欄位、建索引會不會卡很久？
+答：SQLite 的 ADD COLUMN 只改表的定義，不會重寫每一列，很快。建索引就要把整張表掃一遍，訊息越多越久；升版又是在 App 啟動時跑，量大時要給一個載入畫面，不要讓使用者以為 App 當掉。`,
 
   // 19 ImplB
   `【35–47 分】
@@ -1974,6 +2009,8 @@ ACK 不用看 room_id，用 clientMsgId 對就好，前面講過的 Correlation 
 updatePreview 的條件是 last_seq < 這則的 seq 才更新。這種只會變大、不會倒退的值叫 Monotonic，單調遞增：晚到的舊訊息，seq 比較小，不會把預覽蓋回去。
 ⑤ 私聊：starter 的 _newDm 已經抓在線名單、算出 dm:A:B、在本地建房。你要補的是 _open：push 一個 ChatPage(service, room)。送出第一句時帶著 dm:A:B，Server 自動建房，推 room_added 給兩個人。
 另外，chat_controller.dart 還有一個沒編號的 TODO：重連只對開著的房間補洞。open() 時監聽連線狀態就自然成立了，因為只有開著的房間有 ChatController。
+這裡要回扣第 7 堂的 cursor 競態，多房間時更容易踩到：進一個很久沒開、但很熱鬧的房間，open() 一訂閱，即時訊息就先寫進 DB，接著算出的 cursor 直接跳過整段落差，中間的訊息永遠補不回來。
+請學員記住正解：先算好 cursor 再開始收，或補洞期間先暫存即時訊息；正式產品就用第 7 堂說的 synced_seq，每個房間各記一個。完成版沒處理，講清楚是已知的坑。
 
 術語
 ・Monotonic（單調遞增）

@@ -1271,7 +1271,7 @@ const ImplA: Page = () => (
         <Hint>用兩個 <Kw>Timer</Kw>：一個定時送 ping，一個等 pong。收到 pong 就把等待的那個取消。</Hint>
       </Todo>
       <Todo n="2" title={<>在 <Kw>onDone</Kw> / <Kw>onError</Kw> 裡排程重連</>}>
-        <Hint>等待時間 1s、2s、4s… 翻倍，最多 30s，再加 0～1000 毫秒的隨機數。</Hint>
+        <Hint>等待時間 1s、2s、4s… 翻倍，最多 30s，再加 0～1000 毫秒的隨機數。已經排了重連，就別再排一次。</Hint>
       </Todo>
     </div>
   </Shell>
@@ -1437,15 +1437,20 @@ export const notes: (string | undefined)[] = [
 參考答案：連線已經死了，可是兩端都還以為它活著，這叫 Zombie Connection，殭屍連線，比較正式的說法是 Half-open Connection。App 沒有送任何東西，所以 TCP 不會發現。要主動問一聲，沒回應就當它死了。
 
 術語
-・Zombie Connection / Half-open Connection（殭屍連線 / 半開連線）`,
+・Zombie Connection / Half-open Connection（殭屍連線 / 半開連線）
+
+可能被問到
+問：/zombie 在 Server 上是怎麼做的？
+答：Server 不關連線，只把那條連線標成殭屍，之後不轉訊息、也不回應用層的 pong。TCP 和協議層的 ping 都還正常，所以只看 TCP 或協議層 ping 是抓不到的，只有我們自己的應用層心跳抓得到。真實的半開連線成因不同，但症狀一樣：連線看起來在，訊息就是不來。`,
 
   // 5 WhyUnaware
   `【5–9 分】
 三個常見原因，一張一張出來。
-（→）切背景：iOS 和 Android 都會在 App 進背景後沒多久暫停它，連線被系統或 Server 切掉，App 醒來時不會收到任何通知。
+（→）切背景：App 進背景後可能被系統暫停，iOS 通常很快，Android 看 Doze 和各廠商的省電設定，時間不固定。暫停期間連線常常沒有正常關掉，App 醒來時也不會收到任何通知。
 （→）電梯、隧道：訊號直接沒了。正常關連線會送 FIN，但這種情況兩邊都來不及送。
 （→）NAT 逾時：手機在電信商的 NAT 後面。NAT 是 Network Address Translation，網路位址轉換，很多支手機共用一個對外 IP。它會記錄每條連線的對應關係，太久沒資料就清掉，這段時間叫 Idle Timeout，閒置逾時。之後 Server 送來的封包找不到路，兩端都不知道。
-重點句：TCP 只有在你送資料、送不到的時候才會發現出事。不送，就永遠不知道。
+重點句：光靠 TCP，App 很久都不會知道連線死了。不送資料，永遠不知道；就算送了，sink.add 寫進作業系統的緩衝區就算成功，TCP 要重傳到逾時才報錯，Linux 預設大約要 15 分鐘。
+所以要主動問、而且要等回應：送 ping，在期限內等到 pong 才算活著。這就是今天的心跳。
 
 術語
 ・FIN：TCP 正常結束連線時送的封包。
@@ -1454,7 +1459,10 @@ export const notes: (string | undefined)[] = [
 
 可能被問到
 問：為什麼不靠 web_socket_channel 內建的 pingInterval？
-答：dart:io 的 WebSocket 有 pingInterval，會送協議層的 ping frame。它可以用，但課堂上自己寫應用層的 ping/pong，才看得到整個流程，也才能自己決定逾時要做什麼。很多正式產品兩種都會用。`,
+答：dart:io 的 WebSocket 有 pingInterval，會送協議層的 ping frame。它可以用，但課堂上自己寫應用層的 ping/pong，才看得到整個流程，也才能自己決定逾時要做什麼。很多正式產品兩種都會用。
+
+問：Server 端怎麼清掉死連線？
+答：Server 也需要自己的心跳或閒置逾時，不然死連線會一直佔記憶體和檔案描述元。我們的 Server 用 dart:io 的 pingInterval，每 5 秒送一次協議層 ping，等不到回應就關掉。正式產品常見的規則是「多久沒收到任何東西就踢」，順便把這個人的在線狀態改成離線。`,
 
   // 6 Heartbeat
   `【9–12 分】
@@ -1477,7 +1485,13 @@ export const notes: (string | undefined)[] = [
 答：兩種都有。App 發的好處是 App 自己最快知道斷線；Server 發的好處是 Server 能清掉死連線、省資源。常見做法是 Server 也有自己的逾時，太久沒收到任何東西就把連線關掉。
 
 問：心跳會不會很耗電？
-答：會有一點。手機的網路晶片每次醒來都要耗電，所以間隔不要太短。這也是為什麼背景時不靠 WebSocket，改用系統推播。`,
+答：會有一點。手機的網路晶片每次醒來都要耗電，所以間隔不要太短。這也是為什麼背景時不靠 WebSocket，改用系統推播。
+
+問：pong 逾時只等 5 秒，會不會誤判？
+答：網路很慢或 Server 很忙時會。誤判的代價是多重連一次，所以逾時要比正常的往返時間大很多。行動網路上常見設 10 秒以上，或連續兩次沒回才判定死掉。
+
+問：ping 可以順便帶時間嗎？
+答：可以。ping 帶 Client 的時間，pong 原樣帶回，就能算出 RTT, Round-Trip Time，往返時間，拿來顯示網路品質或動態調整逾時。課堂版只看有沒有回，我們的 Server 回的 pong 也不帶任何欄位。`,
 
   // 7 Backoff
   `【12–15 分】
@@ -1492,7 +1506,14 @@ export const notes: (string | undefined)[] = [
 術語
 ・Exponential Backoff（指數退避）
 ・Cap / Max Delay（上限）
-・Retry（重試）`,
+・Retry（重試）
+
+可能被問到
+問：上限為什麼是 30 秒？
+答：是經驗值，在「Server 不被打爆」和「網路恢復後多快接回」之間取平衡。如果有網路狀態監聽、回前景就立刻重試，上限可以再拉長一點，因為使用者在意的那幾個時機已經有別的機制補上。
+
+問：重連要不要設次數上限，試幾次就放棄？
+答：聊天 App 通常不放棄，使用者隨時可能走出電梯。但有些情況重試沒意義，例如 token 失效、帳號被停用，這時 Server 應該回明確的錯誤或關閉碼，App 看到就先處理原因，不要照 backoff 一直打。`,
 
   // 8 Herd
   `【15–17 分】
@@ -1502,7 +1523,11 @@ export const notes: (string | undefined)[] = [
 
 術語
 ・Thundering Herd（驚群效應）
-・Synchronized Retry（同步重試）`,
+・Synchronized Retry（同步重試）
+
+可能被問到
+問：後端怎麼看出自己正在被驚群？
+答：看監控：每秒新連線數、握手失敗率、CPU，重啟後會出現一根很尖的峰值。防護上可以在負載平衡器或 Server 限制每秒接受的新連線數，超過的直接回 503，讓 Client 自己退避。`,
 
   // 9 Jitter
   `【17–19 分】
@@ -1527,17 +1552,30 @@ export const notes: (string | undefined)[] = [
 
 術語
 ・State Machine（狀態機）
-・Transition（狀態轉換）`,
+・Transition（狀態轉換）
+
+可能被問到
+問：為什麼不多加一個 reconnecting 或 failed 狀態？
+答：可以加，正式產品很常見。課堂上三格就夠橫幅用；狀態越多，轉換箭頭越多，越容易漏處理。要加之前先問：UI 需不需要顯示不一樣的東西？不需要就不用加。`,
 
   // 11 ImplA
   `【20–35 分】實作
 連線程式已經搬進 ChatSocket，你只要補 TODO。connect、send、收資料、斷線處理、dispose 的骨架都寫好了，不用把第 1 堂的 ChatController 搬過來或蓋回去。這樣拆叫關注點分離，Controller 管訊息，Socket 管連線。
 ① 兩個 Timer：pingTimer 用 Timer.periodic 每 10 秒送一次；pongTimer 在送出後開始倒數 5 秒，收到 pong 就取消。倒數到了就自己關連線。
 ② onDone 和 onError 都要排程重連，等待時間用 min(30, 2^n) 秒加隨機毫秒。
+注意：出錯時通常 onError 之後還會再來一次 onDone；pong 逾時自己關連線，也會再觸發 onDone。所以排程前先檢查：_reconnectTimer 已經在等了，就不要再排。不擋的話會排兩次重連、開出兩條連線，同一則訊息收兩次。
+講師課前自己測一次：對已經死掉的連線呼叫 sink.close()，onDone 會不會很久才來。如果會，pong 逾時時就直接切成 disconnected 並排重連，不要等 onDone。
 
 術語
 ・Separation of Concerns（關注點分離）
-・Timer.periodic`,
+・Timer.periodic
+
+可能被問到
+問：App 判定斷線馬上重連，可是 Server 還以為舊連線活著，會怎樣？
+答：我們的 Server 遇到同名在線會回 409 拒絕，除非舊連線已經被標成殭屍，那就直接用新的取代。真的斷網的情況，Server 的協議層 ping 大約 5 到 10 秒內會清掉舊連線，App 照 backoff 再試一次就會成功。正式產品多半讓同一裝置的新連線直接踢掉舊的，避免這段空窗。
+
+問：Server 有好幾台的時候，重連會連到另一台嗎？
+答：會，負載平衡器不保證回到同一台。所以「誰在線、連在哪台」不能只放在那台機器的記憶體裡，要放到 Redis 這類共用的地方。斷線期間漏掉的訊息，靠的是第 7 堂用 seq 補齊，跟連到哪台無關。`,
 
   // 12 ImplB
   `【35–50 分】
@@ -1548,22 +1586,35 @@ export const notes: (string | undefined)[] = [
 ⑤ dispose 取消所有 Timer，也要確保 dispose 之後不會再排程新的重連。
 參考答案：不清 Timer，離開頁面後還會在背景一直重連，甚至同時開出兩條連線，同一則訊息收兩次。
 
+回到開場客服的問題（收尾一定要講）：只有心跳的話，App 從背景回來，最慢要等一輪 ping 加 pong 逾時，大約 15 秒才發現連線死了。而且 App 被暫停時 Dart 的 Timer 不會跑，回來後計時會亂。
+正式做法再加一個：用 WidgetsBindingObserver 監聽 AppLifecycleState.resumed，一回前景就立刻送一次 ping（或直接重連），不用等下一輪。心跳管「前景時悄悄死掉」，resumed 管「從背景回來」，兩個一起才完整。
+
+術語
+・WidgetsBindingObserver、AppLifecycleState.resumed（回到前景）
+
 可能被問到
 問：網路從斷到恢復，可以馬上重連嗎？
-答：可以加上網路狀態監聽（例如 connectivity_plus），網路一恢復就立刻重試，不用等 backoff。但不能只靠它，因為「有網路」不代表 Server 連得上。`,
+答：可以加上網路狀態監聽（例如 connectivity_plus），網路一恢復就立刻重試，不用等 backoff。但不能只靠它，因為「有網路」不代表 Server 連得上。
+
+問：App 進背景時，要不要主動把連線關掉？
+答：很多正式產品會：進背景就主動關，省電，也讓 Server 早點知道你不在線、改走推播；回前景再連。我們課堂版沒有主動關，只靠 resumed 時檢查。兩種都可以，重點是回前景一定要能馬上接回來。`,
 
   // 13 Acceptance
   `【50–57 分】驗收
 學員各自 /zombie，看約 20 秒內有沒有連回來。最壞情況：下一次 ping 最多要等 10 秒，加 5 秒等 pong 逾時，再加第一次重連的 1～2 秒，大約 17 秒。所以十幾秒才連回來是正常的。
 接著講師下 /drop @all，打開儀表板的重連時間軸。大家的程式都有加 Jitter，所以時間軸上只會有「有 Jitter」這一種，沒有開關可以切。拿它跟前面 Herd 頁那張「沒 Jitter、全擠在同一點」的靜態圖對比：儀表板上的點是錯開的。
 儀表板的實際畫面跟簡報的示意圖不一樣：簡報是簡化過的。儀表板是 0～40 秒、每人一列，t=0 是講師下 /drop 的那一刻（不是 Server 重啟），/drop 後前 5 秒會拒絕連線，這段時間的嘗試是紅點，之後連上的是綠點。
-最後一項：按 AppBar 的離開鈕回到名字頁後，不會再重連。驗法：離開後，儀表板和 Server log 不再出現你的連線嘗試。還在出現，就是 ⑤ dispose 沒把 Timer 取消乾淨。`,
+最後一項：按 AppBar 的離開鈕回到名字頁後，不會再重連。驗法：離開後，儀表板和 Server log 不再出現你的連線嘗試。還在出現，就是 ⑤ dispose 沒把 Timer 取消乾淨。
+
+可能被問到
+問：/drop 之後那 5 秒，Server 回的是什麼？
+答：握手時直接回 HTTP 503，不升級成 WebSocket。App 的 channel.ready 會拋錯，走 backoff，所以儀表板上是紅點。正式產品的過載保護也常這樣做：在握手階段就拒絕最便宜，因為還沒配置任何連線狀態。`,
 
   // 14 Feynman
   `【57–58 分】費曼檢核
 
 參考答案
-Q1：TCP 只有在送資料、送不到時才會發現斷線。切背景、進電梯、NAT 逾時都可能讓連線死掉，但 App 沒在送東西，就不知道。所以要心跳。
+Q1：切背景、進電梯、NAT 逾時都可能讓連線悄悄死掉。App 沒在送東西就不會知道；就算送了，TCP 也要重傳很久才報錯。所以要心跳：主動送 ping，期限內等到 pong 才算活著。
 Q2：越等越久，是為了不在 Server 掛掉或沒訊號時白白狂試；加隨機，是為了避免大家同一秒一起重連，造成 thundering herd。
 Q3：不歸零的話，下次斷線會直接從很長的等待開始。`,
 
@@ -1584,7 +1635,10 @@ App 在前景時用 WebSocket。進背景後系統很快會暫停 App，這時�
 問：推播一定送得到嗎？
 答：不保證。系統可能合併、延遲或丟掉推播，所以推播只是「叫醒你」的提示，真正的訊息還是要等 App 連上後自己去拿，這就接到第 7 堂的補洞。
 問：推播可以直接帶訊息內容嗎？
-答：可以帶一部分，但有大小限制，而且內容會經過 Google、Apple 的伺服器。重視隱私的 App 只送「你有新訊息」，或送加密過的內容讓 App 自己解。`,
+答：可以帶一部分，但有大小限制，而且內容會經過 Google、Apple 的伺服器。重視隱私的 App 只送「你有新訊息」，或送加密過的內容讓 App 自己解。
+
+問：Server 怎麼決定這則要走 WebSocket 還是推播？
+答：要有一張在線狀態表，英文叫 Presence：誰有連線、連在哪台。不在線，或在線但 App 已經在背景，就交給 FCM 或 APNs。裝置的 push token 要在登入時上傳存起來，推播服務回報 token 失效時要刪掉。我們的工作坊 Server 沒有做推播，這是正式產品的做法。`,
 
   // 16 Hook
   `【結尾鉤子】

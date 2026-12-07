@@ -1000,7 +1000,7 @@ const CurlDemo: Page = () => (
   -H "Connection: Upgrade" \\
   -H "Upgrade: websocket" \\
   -H "Sec-WebSocket-Version: 13" \\
-  -H "Sec-WebSocket-Key: SGVsbG8sIHdvcmxkIQ==" \\
+  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \\
   "http://localhost:8080/ws?user=curl"`}
       </Code>
       <Step>
@@ -1421,7 +1421,10 @@ export const notes: (string | undefined)[] = [
 答：更新不頻繁、晚幾秒也沒關係的場景，例如訂單狀態、每分鐘刷新的報表。它最簡單，Server 不用記狀態，好快取也好擴充。
 
 問：輪詢間隔怎麼決定？
-答：看能接受多少延遲、願意付多少成本。常見做法是前景短、背景長，或沒有新資料時逐漸拉長間隔。`,
+答：看能接受多少延遲、願意付多少成本。常見做法是前景短、背景長，或沒有新資料時逐漸拉長間隔。
+
+問：Server 端可以怎麼讓輪詢便宜一點？
+答：讓「沒有新資料」的回應越便宜越好：App 帶上次拿到的位置，例如 since 參數或 ETag，Server 沒變就回 304 Not Modified 或空陣列。結果先放快取，例如 Redis，不要每次輪詢都打資料庫。但請求數本身省不掉，這是輪詢的天花板。`,
 
   // 6 Long polling
   `【8–10 分】長輪詢
@@ -1446,7 +1449,10 @@ App 打過去，Server 不馬上回，先掛著。有新訊息才回應，App �
 答：負載平衡器和 proxy 通常有閒置逾時，連線太久沒資料會被切掉。與其被中間設備莫名斷線，不如 Server 自己先回，App 再重打。
 
 問：長輪詢現在還有人用嗎？
-答：有，多半當備案。像 Socket.IO 預設先用 HTTP 長輪詢連上，確認環境允許後再升級成 WebSocket。`,
+答：有，多半當備案。像 Socket.IO 預設先用 HTTP 長輪詢連上，確認環境允許後再升級成 WebSocket。
+
+問：Server 同時掛著幾百條請求，會不會把執行緒吃光？
+答：看 Server 的模型。一個請求佔一條執行緒的傳統架構會很快吃滿；事件驅動、非同步的 Server，像 Node.js、Go 的 goroutine、我們用的 Dart async，掛著的請求主要只吃記憶體。WebSocket 長連線也是同一個道理。`,
 
   // 7 SSE
   `【10–12 分】SSE
@@ -1506,7 +1512,10 @@ SSE，全名 Server-Sent Events，伺服器推送事件。App 發一次 GET，Se
 答：使用者連在不同機器上，要廣播就得靠中間的訊息管道，例如 Redis Pub/Sub 或 Kafka，讓每台機器都收到再轉給自己身上的連線。另外部署重啟會一次斷掉一大批連線，這接到第 2 堂的重連和 Jitter。
 
 問：一台 Server 能撐多少條連線？
-答：沒有固定數字，看記憶體、檔案描述元上限和訊息量。閒置連線主要吃記憶體。實務上是壓測決定，再水平擴充。`,
+答：沒有固定數字，看記憶體、檔案描述元上限和訊息量。閒置連線主要吃記憶體。實務上是壓測決定，再水平擴充。
+
+問：WebSocket 前面有 Nginx 或負載平衡器，要注意什麼？
+答：第一，代理要支援並轉發 Upgrade，Nginx 要自己設 Upgrade 和 Connection 這兩個 header。第二，閒置逾時，Nginx 的 proxy_read_timeout 預設 60 秒沒資料就切，所以心跳間隔要比它短，這接到第 2 堂。第三，長連線會讓 round-robin 分配不均，部署時要讓舊機器慢慢放掉連線，叫 Connection Draining（連線排空）。`,
 
   // 9 Status codes
   `【14–15 分】
@@ -1545,7 +1554,10 @@ SSE，全名 Server-Sent Events，伺服器推送事件。App 發一次 GET，Se
 答：規格要求 Client 到 Server 的 frame 要遮罩，用來防止惡意網頁利用不懂 WebSocket 的中間代理做快取污染。Server 送給 Client 的不用遮罩。
 
 問：HTTP/2 可以跑 WebSocket 嗎？
-答：可以，RFC 8441 定義了用 Extended CONNECT 在 HTTP/2 上開 WebSocket，但大部分情況還是 HTTP/1.1 的 Upgrade。`,
+答：可以，RFC 8441 定義了用 Extended CONNECT 在 HTTP/2 上開 WebSocket，但大部分情況還是 HTTP/1.1 的 Upgrade。
+
+問：Server 不同意升級的話會怎樣？
+答：Server 就回一般的 HTTP 狀態碼，不回 101，這次握手就結束了。我們的 Server：沒帶 user 回 400、同名已在線回 409、被講師暫時拒絕回 503。App 端的 channel.ready 會拋錯，第 2 堂重連就是在接這個錯。`,
 
   // 11 Curl
   `【18–19 分】現場示範
@@ -1574,7 +1586,10 @@ ws 對 http，wss 對 https，差在有沒有 TLS 加密。TLS 是 Transport Lay
 
 可能被問到
 問：本機開發也要用 wss 嗎？
-答：通常不用。真的要測，可以用 mkcert 做本機信任的憑證，或用 ngrok 這類通道服務拿一個 https 網址。`,
+答：通常不用。真的要測，可以用 mkcert 做本機信任的憑證，或用 ngrok 這類通道服務拿一個 https 網址。
+
+問：wss 的 TLS 是在哪一層處理的？
+答：常見做法是在負載平衡器或 Nginx 終止 TLS，這叫 TLS Termination，後面再用 ws 轉給應用伺服器，憑證只要管一個地方。內網那段要不要再加密，看公司的資安要求。`,
 
   // 13 NameRule
   `【20 分】名字規則（實作前一分鐘）
@@ -1584,7 +1599,13 @@ Amy 和 Bob 是兩個人，各進各的私人房，互傳看不到。今天要�
 
 可能被問到
 問：為什麼不讓 Amy 和 Bob 直接互傳？
-答：第 1～4 堂故意讓每個人只跟自己的另一台裝置聊，畫面乾淨、好除錯。第 5 堂才兩兩分組，第 8 堂有房間列表後就能自由開房。`,
+答：第 1～4 堂故意讓每個人只跟自己的另一台裝置聊，畫面乾淨、好除錯。第 5 堂才兩兩分組，第 8 堂有房間列表後就能自由開房。
+
+問：Server 怎麼知道我是誰？有驗證嗎？
+答：工作坊的 Server 完全相信網址上的 ?user=，沒有任何驗證，你填 Amy 就是 Amy。這是為了上課方便。正式產品身分一定要從 token 解出來，Server 不能相信 Client 自己報的名字，第 19 頁補充會講 token 怎麼帶。
+
+問：同名為什麼要擋下來，不是讓新連線把舊的踢掉？
+答：工作坊擋 409 是怕兩個學員撞名互搶。只有舊連線已經被標成殭屍時，Server 才讓新連線取代它。正式產品通常用裝置 ID 區分多裝置；同一台裝置重連時多半讓新的取代舊的，因為舊的很可能是還沒被發現的死連線。`,
 
   // 13 ImplA
   `【20–32 分】實作開始
@@ -1607,7 +1628,10 @@ Amy 和 Bob 是兩個人，各進各的私人房，互傳看不到。今天要�
 答：web_socket_channel 有 channel.ready 這個 Future，連不上會拋錯；之後斷線會從 stream 的 onError 或 onDone 收到。
 
 問：為什麼用 Stream 推給畫面，不直接 setState？
-答：讓 Controller 跟 UI 分開。第 5 堂把資料來源換成 DB 時，畫面一行都不用改。`,
+答：讓 Controller 跟 UI 分開。第 5 堂把資料來源換成 DB 時，畫面一行都不用改。
+
+問：Server 收到訊息後，怎麼轉給房間裡的人？
+答：Server 記兩張表：名字對應到連線、房間對應到成員。收到一則就查房間成員，在線的逐一寫進他的連線，不在線的直接跳過，所以第 1 堂離線的人就是收不到。多台 Server 時，「誰連在哪台」要放到 Redis 這類共用的地方，再透過 Pub/Sub 轉送。`,
 
   // 14 Midway
   `【32–35 分】中途追加
@@ -1625,7 +1649,10 @@ Amy 和 Bob 是兩個人，各進各的私人房，互傳看不到。今天要�
 答：JSON 好讀好除錯，起步最快。量大以後可以換二進位省頻寬，有 schema 也比較不怕欄位打錯。像 Telegram 就用自家的二進位協議 MTProto。
 
 問：type 用字串還是數字？
-答：字串好讀，數字省空間。教學和一般 App 用字串就夠了。`,
+答：字串好讀，數字省空間。教學和一般 App 用字串就夠了。
+
+問：Server 收到壞掉的 JSON 或不認得的 type 會怎樣？
+答：我們的 Server 解不開 JSON 時，會當成第 1 堂的純字串訊息處理；是 JSON 但 type 不認得，就回一個 type 是 error 的事件。正式產品會做欄位驗證、限制單則大小，太大或格式錯就回錯誤或直接斷線，避免被惡意資料灌爆。`,
 
   // 15 ImplB
   `【35–50 分】
@@ -1646,7 +1673,10 @@ Amy 和 Bob 是兩個人，各進各的私人房，互傳看不到。今天要�
 答：先取消訂閱。不然 close 之後還可能收到 onDone 或 onError 回呼，回頭去碰已經被釋放的東西。
 
 問：App 切到背景要不要主動關連線？
-答：第 2 堂會講。手機切到背景後，系統很快就會暫停 App，連線實際上會斷，所以重點是回到前景時能自己接回來。`,
+答：第 2 堂會講。手機切到背景後，系統很快就會暫停 App，連線實際上會斷，所以重點是回到前景時能自己接回來。
+
+問：Server 那邊怎麼知道 Client 走了？
+答：App 正常關閉會送 Close frame，Server 的 onDone 觸發，把它從在線表移除。如果 App 沒關就消失，例如直接被系統殺掉，Server 只能靠自己的 ping 發現。我們的 Server 每 5 秒送一次協議層的 ping，沒回就關掉，清掉這種死線。`,
 
   // 16 Acceptance
   `【50–55 分】驗收和大廳時刻
@@ -1682,7 +1712,10 @@ token 過期，英文叫 Token Expiry：Server 可以送一個事件要求重新
 答：瀏覽器會自動帶 cookie，方便但有風險：別的網站也能讓你的瀏覽器帶著 cookie 發起 WebSocket，這叫 Cross-Site WebSocket Hijacking。用 cookie 的話，Server 握手時一定要檢查 Origin。App 沒有這個問題，用 header 最直接。
 
 問：使用者中途登出或換帳號怎麼辦？
-答：直接關掉舊連線，用新的 token 重新連。不要在同一條連線上切換身分。`,
+答：直接關掉舊連線，用新的 token 重新連。不要在同一條連線上切換身分。
+
+問：token 驗證失敗，Server 應該怎麼回？
+答：握手時就驗最省資源，失敗直接回 401，不升級。連上之後才過期的，就送 Close frame 帶一個關閉碼，4000 到 4999 是留給應用自己定義的。App 看到這個碼就知道要先 refresh token，而不是照一般斷線盲目重連。`,
 
   // 19 ExtraWss
   `【58–59 分】講師補充
