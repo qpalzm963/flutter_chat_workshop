@@ -76,12 +76,18 @@ Future<void> _run() async {
   a.sendMsg('id-fail', '/fail');
   await a2.next('message'); // 夥伴看得到：Server 其實處理成功了
   await _expectNone(a, 'ack', const Duration(seconds: 1), '/fail 不回 ack');
-  final seqs = <dynamic>{};
   for (var i = 0; i < 3; i++) {
     a.sendMsg('id-fail', '/fail');
+  }
+  await _expectNone(a, 'ack', const Duration(milliseconds: 800), '/fail 重試的回條也弄丟（紅點留著）');
+  await _expectNone(a2, 'message', const Duration(milliseconds: 300), '/fail 重試不會重複廣播（夥伴只收到一則）');
+  final seqs = <dynamic>{};
+  for (var i = 0; i < 3; i++) {
+    a.sendMsg('id-dup', 'dup');
     seqs.add((await a.next('ack'))['seq']);
   }
   _check(seqs.length == 1, '重試帶同一 client_msg_id → 同一個 seq（冪等）');
+  await a2.next('message');
   await _expectNone(a2, 'message', const Duration(milliseconds: 500), '重試不會重複廣播');
 
   // ── 全域延遲 ──

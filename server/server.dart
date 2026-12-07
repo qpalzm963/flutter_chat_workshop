@@ -1,7 +1,10 @@
 // 工作坊共用聊天室 Server + 講師儀表板（純 dart:io，零依賴）
 //
-//   dart run server.dart --admin=Vince --data=state.json [--port=8080] [--level=raw|echo|ack]
-//   --data：狀態存檔（訊息、房間、分房、水位線、行為等級），重啟後 seq 接續；不給就只放記憶體
+//   dart run server.dart [--admin=Vince] [--data=state.json | --no-data] [--port=8080] [--level=raw|echo|ack]
+//   --data：狀態存檔（訊息、房間、分房、水位線、行為等級、講師名字），重啟後 seq 接續。
+//           預設是 server.dart 旁邊的 state.json；--no-data 只放記憶體
+//   --admin：講師名字，給過一次就記在存檔裡，之後不用再帶
+//   儀表板與講師指令都只接受 Server 這台電腦（localhost）
 //   儀表板：http://localhost:8080/admin
 //
 // ── 連線 ──
@@ -42,10 +45,11 @@
 //
 // ── 現場搞破壞指令（直接在聊天室輸入；訊息照常儲存與 ACK，之後才生效）──
 //   /delay            發送者 3 秒後才收到 ack（echo 等級：3 秒後才收到自己的回音）
-//   /fail             照存照廣播，但「回條弄丟」：不回 ack／不回音給發送者 → 測冪等
+//   /fail             照存照廣播，但「回條弄丟」：不回 ack／不回音給發送者；重試同一則的回條也弄丟
+//                     → 紅點會留著、夥伴只收到一則（測冪等）
 //   /drop [名字|@all] 踢斷連線、5 秒內拒絕「被踢者」重連，2 秒後機器人在被踢者房間發 3 句
 //   /zombie [名字|@all] 連線不關，但 Server 不再理那條連線（不回 pong / ack / 訊息）
-//   指定對象只開放講師（--admin=名字）；不帶對象一律只影響自己
+//   指定對象只開放講師（--admin=名字，且要從 Server 這台電腦連線）；不帶對象一律只影響自己
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -66,9 +70,10 @@ class Room {
 }
 
 class Conn {
-  Conn(this.user, this.ws);
+  Conn(this.user, this.ws, {required this.local});
   final String user;
   final WebSocket ws;
+  final bool local; // 從 Server 這台電腦連進來（講師的模擬器）
   bool zombie = false;
 }
 
@@ -85,6 +90,8 @@ final blockedUntil = <String, DateTime>{};
 final byClientId = <String, Map<String, dynamic>>{}; // 冪等去重表
 final attempts = <Map<String, dynamic>>[]; // 連線嘗試紀錄（重連時間軸）
 final drops = <Map<String, dynamic>>[]; // /drop 事件（重連時間軸的 t=0）
+final events = <Map<String, dynamic>>[]; // 儀表板的事件紀錄（最近 100 筆）
+File? dataFile;
 var _autoId = 0;
 var _groupId = 0;
 
@@ -119,16 +126,20 @@ Future<List<String>> _detectLanIps() async {
 
 Future<void> main(List<String> args) async {
   var port = 8080;
-  String? dataPath;
+  String? dataPath = Platform.script.resolve('state.json').toFilePath();
+  String? adminArg;
   for (final a in args) {
-    if (a.startsWith('--admin=')) admin = a.substring(8);
+    if (a.startsWith('--admin=')) adminArg = a.substring(8);
     if (a.startsWith('--port=')) port = int.parse(a.substring(7));
     if (a.startsWith('--level=')) level = Level.values.byName(a.substring(8));
     if (a.startsWith('--data=')) dataPath = a.substring(7);
+    if (a == '--no-data') dataPath = null;
   }
   serverPort = port;
   lanIps = await _detectLanIps();
   if (dataPath != null) _startPersistence(File(dataPath));
+  if (adminArg != null) admin = adminArg; // 這次有帶就以這次為準（也會存進存檔）
+  _dirty = true;
   final server = await HttpServer.bind(InternetAddress.anyIPv4, port);
   final ipHint = lanIps.isEmpty ? 'localhost' : lanIps.join(', ');
   _log('listening on :$port (LAN: $ipHint)  ws=/ws?user=  dashboard=http://localhost:$port/admin  '
@@ -185,7 +196,7 @@ Future<void> _handleWs(HttpRequest req) async {
   final user = req.uri.queryParameters['user']?.trim() ?? '';
   Future<void> reject(int status, String result, String reason) async {
     _attempt(user, result);
-    _log('reject ws user="$user": $reason');
+    _event('拒絕連線 ${user.isEmpty ? '(沒有名字)' : user}：$reason', kind: 'warn');
     req.response
       ..statusCode = status
       ..headers.contentType = ContentType('text', 'plain', charset: 'utf-8')
@@ -208,16 +219,16 @@ Future<void> _handleWs(HttpRequest req) async {
 
   final ws = await WebSocketTransformer.upgrade(req);
   ws.pingInterval = const Duration(seconds: 5); // 協議層 ping：清掉 hot restart 留下的死線，與 App 心跳無關
-  final conn = Conn(user, ws);
+  final conn = Conn(user, ws, local: req.connectionInfo?.remoteAddress.isLoopback ?? false);
   conns[user] = conn;
   _attempt(user, 'ok');
-  _log('+ $user (${conns.length} online)');
+  _event('$user 連上（在線 ${conns.length} 人）', kind: 'ok');
   if (!assigned.containsKey(user)) _assign([user], _privateRoom(user));
   ws.listen(
     (data) => _onData(conn, data),
     onDone: () {
       if (conns[user] == conn) conns.remove(user);
-      _log('- $user (${conns.length} online)');
+      _event('$user 斷線（在線 ${conns.length} 人）');
     },
     onError: (_) {},
   );
@@ -264,6 +275,10 @@ Future<void> _onSend(Conn c, Map<String, dynamic> json) async {
   // 冪等：同一個 client_msg_id 重送 → 回同一筆，不重複存、不重複廣播
   final existing = byClientId[cid];
   if (existing != null) {
+    if (_isFail(existing['text'] as String)) {
+      _log('duplicate $cid (/fail) → receipt dropped again');
+      return; // 簡報的設定：/fail 這一則連重試的回條也弄丟 → 紅點留著，夥伴仍只收到一則
+    }
     _log('duplicate $cid → re-ack seq=${existing['seq']}');
     if (level == Level.ack) _sendJson(c, _ack(existing));
     if (level == Level.echo) _sendJson(c, {'type': 'message', ...existing});
@@ -278,13 +293,15 @@ Future<void> _onSend(Conn c, Map<String, dynamic> json) async {
     room,
     msg,
     sender: c,
-    skipSender: cmd == '/fail',
+    skipSender: _isFail(text),
     senderDelay: cmd == '/delay' ? slowAck : Duration.zero,
   );
-  if (cmd == '/fail') _log('/fail → stored ${room.id}#${msg['seq']} but receipt dropped');
+  if (cmd == '/fail') _event('${c.user} /fail：${room.id}#${msg['seq']} 已存，回條弄丟');
   if (cmd == '/drop') _drop(_targets(c, target), by: c.user);
   if (cmd == '/zombie') _zombie(_targets(c, target));
 }
+
+bool _isFail(String text) => text.split(RegExp(r'\s+')).first == '/fail';
 
 /// 把訊息送給房間內所有在線成員；發送者依行為等級拿到「回音」或「ack」
 void _deliver(Room room, Map<String, dynamic> msg,
@@ -308,6 +325,12 @@ List<String> _targets(Conn c, String? arg) {
     _error(c, '指定對象只開放講師');
     return const [];
   }
+  if (!c.local) {
+    // 講師沒上線時別人也能用講師名字登入：指定對象的指令只接受 Server 這台電腦上的模擬器
+    _error(c, '指定對象的指令只接受從 Server 這台電腦連線；請改用儀表板的按鈕');
+    _event('${c.user}（非本機）想下指定對象的指令，已拒絕', kind: 'warn');
+    return const [];
+  }
   if (arg == '@all') return conns.keys.where((u) => u != c.user).toList();
   if (!conns.containsKey(arg)) {
     _error(c, '$arg 不在線');
@@ -318,7 +341,7 @@ List<String> _targets(Conn c, String? arg) {
 
 void _drop(List<String> users, {required String by}) {
   if (users.isEmpty) return;
-  _log('/drop by $by → $users');
+  _event('/drop（$by）→ ${users.join('、')}', kind: 'warn');
   final now = DateTime.now();
   drops.add({'t': now.millisecondsSinceEpoch, 'by': by, 'users': users});
   if (drops.length > 10) drops.removeAt(0);
@@ -342,13 +365,13 @@ void _zombie(List<String> users) {
   for (final u in users) {
     conns[u]?.zombie = true;
   }
-  if (users.isNotEmpty) _log('/zombie → $users');
+  if (users.isNotEmpty) _event('/zombie → ${users.join('、')}', kind: 'warn');
 }
 
 void _reject(String user, int seconds) {
   blockedUntil[user] = DateTime.now().add(Duration(seconds: seconds));
   conns[user]?.ws.close(WebSocketStatus.goingAway, 'rejected');
-  _log('reject $user for ${seconds}s');
+  _event('拒絕 $user 連線 $seconds 秒', kind: 'warn');
 }
 
 // ───────────────────────── 房間 ─────────────────────────
@@ -389,7 +412,7 @@ bool _createDm(Conn c, String id) {
   }
   final room = _room(id, '${p[1]} & ${p[2]}', 'dm');
   _addMembers(room, [p[1], p[2]]);
-  _log('dm created $id');
+  _event('私聊建立 $id');
   return true;
 }
 
@@ -484,6 +507,9 @@ Map<String, dynamic> _adminState(String? selected) {
   return {
     'admin': admin,
     'port': serverPort,
+    'data': dataFile?.path,
+    'events': events.reversed.take(60).toList(),
+    'snapshots': _snapshots(),
     'ips': lanIps,
     'level': level.name,
     'delay_ms': delayMs,
@@ -550,10 +576,10 @@ Future<void> _adminAction(HttpRequest req) async {
   try {
     _runAdminAction(body);
   } on _AdminError catch (e) {
-    _log('admin failed: $e');
+    _event('儀表板操作失敗：$e', kind: 'err');
     return _json(req, {'error': e.message}, status: 400);
   } on TypeError catch (e) {
-    _log('admin failed: $e');
+    _event('儀表板操作失敗：參數不對（$e）', kind: 'err');
     return _json(req, {'error': '參數不完整或格式不對：${jsonEncode(body)}'}, status: 400);
   }
   _dirty = true;
@@ -635,6 +661,22 @@ void _runAdminAction(Map<String, dynamic> body) {
         }
       }
       rooms.removeWhere((_, r) => r.kind == 'private' && r.members.isEmpty);
+    case 'snapshot_save':
+      final f = _snapshotFile(body['name']);
+      f.parent.createSync(recursive: true);
+      f.writeAsStringSync(jsonEncode(_dump()));
+      _event('存檔點「${body['name']}」已儲存', kind: 'ok');
+    case 'snapshot_restore':
+      final f = _snapshotFile(body['name']);
+      if (!f.existsSync()) throw _AdminError('還沒有「${body['name']}」這個存檔點');
+      _load(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
+      // 狀態整個換掉了：把大家踢下線，重連時重新拉資料
+      for (final c in conns.values.toList()) {
+        c.ws.close(WebSocketStatus.goingAway, 'restored');
+      }
+      conns.clear();
+      blockedUntil.clear();
+      _event('已還原到存檔點「${body['name']}」（所有人會重連）', kind: 'warn');
     default:
       throw _AdminError('不認得的操作：${body['action']}');
   }
@@ -647,30 +689,8 @@ void _runAdminAction(Map<String, dynamic> body) {
 
 var _dirty = false;
 
-void _startPersistence(File file) {
-  if (file.existsSync()) {
-    final j = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-    level = Level.values.byName(j['level'] as String);
-    delayMs = j['delay_ms'] as int;
-    _autoId = j['auto_id'] as int;
-    _groupId = j['group_id'] as int;
-    assigned.addAll((j['assigned'] as Map).cast<String, String>());
-    for (final r in (j['rooms'] as List).cast<Map<String, dynamic>>()) {
-      final room = _room(r['id'] as String, r['name'] as String, r['kind'] as String);
-      room.members.addAll((r['members'] as List).cast<String>());
-      room.reads.addAll((r['reads'] as Map).cast<String, int>());
-      for (final m in (r['messages'] as List).cast<Map<String, dynamic>>()) {
-        room.messages.add(m);
-        byClientId[m['client_msg_id'] as String] = m;
-      }
-    }
-    _log('loaded ${file.path}: ${rooms.length} rooms, ${byClientId.length} messages');
-  }
-  void save() {
-    if (!_dirty) return;
-    _dirty = false;
-    final tmp = File('${file.path}.tmp');
-    tmp.writeAsStringSync(jsonEncode({
+Map<String, dynamic> _dump() => {
+      'admin': admin,
       'level': level.name,
       'delay_ms': delayMs,
       'auto_id': _autoId,
@@ -680,7 +700,58 @@ void _startPersistence(File file) {
         for (final r in rooms.values)
           {'id': r.id, 'name': r.name, 'kind': r.kind, 'members': r.members.toList(), 'reads': r.reads, 'messages': r.messages}
       ],
-    }));
+    };
+
+/// 整份換掉（啟動讀檔、還原存檔點都走這裡）
+void _load(Map<String, dynamic> j) {
+  admin = j['admin'] as String? ?? admin;
+  level = Level.values.byName(j['level'] as String);
+  delayMs = j['delay_ms'] as int;
+  _autoId = j['auto_id'] as int;
+  _groupId = j['group_id'] as int;
+  assigned
+    ..clear()
+    ..addAll((j['assigned'] as Map).cast<String, String>());
+  rooms.clear();
+  byClientId.clear();
+  for (final r in (j['rooms'] as List).cast<Map<String, dynamic>>()) {
+    final room = _room(r['id'] as String, r['name'] as String, r['kind'] as String);
+    room.members.addAll((r['members'] as List).cast<String>());
+    room.reads.addAll((r['reads'] as Map).cast<String, int>());
+    for (final m in (r['messages'] as List).cast<Map<String, dynamic>>()) {
+      room.messages.add(m);
+      byClientId[m['client_msg_id'] as String] = m;
+    }
+  }
+  _dirty = true;
+}
+
+// ── 存檔點：每堂開場存一份，排練或弄亂時一鍵還原（放在 server.dart 旁邊的 snapshots/）
+File _snapshotFile(Object? name) {
+  if (name is! String || !RegExp(r'^[\w-]{1,40}$').hasMatch(name)) throw _AdminError('存檔點名稱不合法：$name');
+  return File.fromUri(Platform.script.resolve('snapshots/$name.json'));
+}
+
+Map<String, int> _snapshots() {
+  final dir = Directory.fromUri(Platform.script.resolve('snapshots/'));
+  if (!dir.existsSync()) return {};
+  return {
+    for (final f in dir.listSync().whereType<File>().where((f) => f.path.endsWith('.json')))
+      f.uri.pathSegments.last.replaceAll('.json', ''): f.lastModifiedSync().millisecondsSinceEpoch,
+  };
+}
+
+void _startPersistence(File file) {
+  dataFile = file;
+  if (file.existsSync()) {
+    _load(jsonDecode(file.readAsStringSync()) as Map<String, dynamic>);
+    _log('loaded ${file.path}: ${rooms.length} rooms, ${byClientId.length} messages');
+  }
+  void save() {
+    if (!_dirty) return;
+    _dirty = false;
+    final tmp = File('${file.path}.tmp');
+    tmp.writeAsStringSync(jsonEncode(_dump()));
     tmp.renameSync(file.path);
   }
 
@@ -709,7 +780,7 @@ void _sendJson(Conn c, Map<String, dynamic> json) {
 }
 
 void _error(Conn c, String message) {
-  _log('error → ${c.user}: $message');
+  _event('回錯誤給 ${c.user}：$message', kind: 'err');
   _sendJson(c, {'type': 'error', 'message': message});
 }
 
@@ -731,6 +802,13 @@ Future<void> _servePage(HttpRequest req, String name) async {
   req.response.headers.contentType = ContentType.html;
   req.response.write(await File.fromUri(Platform.script.resolve(name)).readAsString());
   await req.response.close();
+}
+
+/// 印到終端機，同時記到儀表板的事件紀錄
+void _event(String text, {String kind = 'info'}) {
+  _log(text);
+  events.add({'t': DateTime.now().millisecondsSinceEpoch, 'text': text, 'kind': kind});
+  if (events.length > 100) events.removeAt(0);
 }
 
 void _log(String s) => stdout.writeln('[${DateTime.now().toIso8601String().substring(11, 19)}] $s');

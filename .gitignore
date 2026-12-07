@@ -1,2 +1,5 @@
 .DS_Store
 .dart_tool/
+server/state.json
+server/state.json.tmp
+server/snapshots/
