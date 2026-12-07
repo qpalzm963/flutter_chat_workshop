@@ -10,7 +10,7 @@
 
 ```bash
 cd server
-dart run server.dart --admin=Vince --data=state.json
+dart run server.dart --admin=Vince   # 名字會記在 server/state.json，之後只要 dart run server.dart
 ```
 
 - `--admin=<名字>`：填入講師自己的暱稱。用同名登入 App 後，可在聊天室直接對特定學員下指令（例如 `/drop Amy`、`/zombie @all`）。
@@ -173,7 +173,7 @@ dart run server.dart --admin=Vince --data=state.json
    - 5 秒後發送者看到紅點，點擊紅點重試 → **翻車**：對方畫面出現兩則一模一樣的訊息！引導學員找出原因。
 4. **45–60 分（修正、驗收與結尾鉤子）**：
    - 學員修正重試邏輯，改為**沿用原本的 `clientMsgId`**。
-   - **驗收**：輸入 `/delay`（秒上屏，3 秒後轉勾勾）；輸入 `/fail`（5 秒後變紅點，連點重試，對方只會看到一則，不會重複）。
+   - **驗收**：輸入 `/delay`（秒上屏，3 秒後轉勾勾）；輸入 `/fail`（5 秒後變紅點，連點重試，對方只會看到一則，不會重複；重試的回條也會弄丟，所以紅點會留著）。
    - **結尾鉤子**：請學員直接 **殺掉 App 重開**，剛才聊的內容全部消失，引出第 5 堂本地資料庫。
 
 ### 思考分享參考答案（結尾 10 分鐘）
@@ -388,7 +388,7 @@ dart run server.dart --admin=Vince --data=state.json
 
 | 狀況 | 處理方式 |
 | :--- | :--- |
-| **下週繼續上課** | 用原本指令重啟：`dart run server.dart --admin=講師名 --data=state.json`，`seq` 與房間會接續上次進度。 |
+| **下週繼續上課** | 直接 `dart run server.dart`（預設讀寫 `server/state.json`），`seq` 與房間會接續上次進度。 |
 | **新一梯次從頭開始** | 停止 Server → 刪除 `state.json` → 重啟 Server → **務必請學員刪除 App 重裝**（或清除 App 資料），否則本地 `seq` 會大於 Server 導致補洞與已讀錯亂。 |
 | **忘記帶 `--data` 重啟了** | Server 記憶體清空，`seq` 回到 1。處理方式同上，請學員清除 App 資料或重裝。 |
 | **學員回報「連線被拒 409（同名已在線）」** | 通常是 Hot Restart 留下的舊連線，Server 每 5 秒會做一次協議層 ping 清理死線，請學員等 5 秒重試，或在左欄檢查是否有重複名字。 |

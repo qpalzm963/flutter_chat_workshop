@@ -28,7 +28,7 @@ docs/     教學腳本與文件（逐堂流程、結尾鉤子、思考題、簡�
 ## 講師：開 Server
 
 ```bash
-cd server && dart run server.dart --admin=講師名字 --data=state.json
+cd server && dart run server.dart --admin=講師名字   # 之後只要 dart run server.dart
 ```
 
 - 儀表板：瀏覽器開 `http://localhost:8080/admin`
@@ -63,7 +63,7 @@ flutter run --dart-define=USER=Amy --dart-define=HOST=192.168.1.10   # 實機：
 | 指令 | Server 行為 |
 | :--- | :--- |
 | `/delay` | 3 秒後才回 ACK（回音等級：3 秒後才回音） |
-| `/fail` | 照存照廣播，但不回 ACK（回條弄丟） |
+| `/fail` | 照存照廣播，但不回 ACK（回條弄丟）；重試同一則也不回，紅點會留著 |
 | `/drop` | 踢斷自己、5 秒內拒絕重連，2 秒後機器人在你的房間發 3 句 |
 | `/zombie` | 連線不關，但 Server 不再理你（不回 pong / ack / 訊息） |
 

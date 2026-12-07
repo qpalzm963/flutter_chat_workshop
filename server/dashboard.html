@@ -88,19 +88,33 @@ header{
 .lessons-title{font-size:12.5px;font-weight:600;color:var(--ink);margin-right:4px}
 .ltabs{display:flex;gap:4px;flex-wrap:wrap}
 .ltab{
-  padding:3px 8px;border-radius:4px;border:1px solid transparent;background:transparent;
-  font-size:12.5px;color:var(--muted);font-weight:500;cursor:pointer;
+  padding:5px 10px;border-radius:5px;border:1px solid transparent;background:transparent;
+  font-size:13px;color:var(--muted);font-weight:500;cursor:pointer;
 }
 .ltab:hover{color:var(--ink);background:var(--well)}
 .ltab.sel{background:var(--cobalt-tint);color:var(--cobalt);border-color:var(--cobalt-ring);font-weight:600}
 .lessons-detail{
-  display:grid;grid-template-columns:150px minmax(0,1.2fr) minmax(0,1fr);gap:18px;
+  display:grid;grid-template-columns:130px minmax(0,1.3fr) minmax(0,1fr) 210px;gap:18px;
   padding:10px 18px;font-size:13px;background:var(--panel);
 }
 .lessons-detail[hidden]{display:none}
 .ld-col h4{margin:0 0 3px;font-size:12px;font-weight:600;color:var(--muted)}
 .ld-col p{margin:0;color:var(--ink);max-width:74ch}
 .ld-acts{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.ld-acts .open{font-size:13px;padding:5px 12px}
+.ld-snap{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+.ld-snap .mut{font-size:11.5px}
+.events{font-size:12.5px;max-height:260px;overflow-y:auto}
+.ev{display:flex;gap:8px;padding:3px 0;border-bottom:1px solid var(--rule-soft)}
+.ev:last-child{border-bottom:none}
+.ev time{font-family:var(--mono);font-size:11.5px;color:var(--muted);flex-shrink:0;padding-top:1px}
+.ev.ok span{color:var(--ok)}
+.ev.warn span{color:var(--warn)}
+.ev.err span{color:var(--fault);font-weight:500}
+.room-more{margin-top:6px}
+.netbar-more[hidden]{display:none}
+.offline{background:var(--fault);color:#fff;font-size:13px;font-weight:600;padding:6px 18px}
+.offline[hidden]{display:none}
 
 /* 3-Column Architectural Workbench */
 .desk{
@@ -342,6 +356,7 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
   <div class="title-block">
     <h1>Flutter 聊天室工作坊控制台</h1>
     <span class="adm" id="adm">講師帳號：載入中</span>
+    <span class="adm" id="dataf"></span>
   </div>
 
   <div class="ctrl">
@@ -366,15 +381,18 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
   <button onclick="$('helpModal').hidden=false">操作說明</button>
 </header>
 
+<div class="offline" id="offline" hidden>⚠ 連不上 Server：確認 server.dart 還開著。下面的資料可能是舊的，重新連上後會自動更新。</div>
+
 <div class="netbar">
   <span class="netbar-label">區網位址</span>
   <span class="ip-list" id="ips">偵測中</span>
-  <span class="netbar-label">WS 網址</span>
-  <span class="cmdbox" id="wsurl" onclick="copyText(this.textContent,'已複製 WS 連線網址')" title="點擊複製 WebSocket 連線網址">ws://localhost:8080/ws?user=名字</span>
-  <span class="netbar-label">啟動指令</span>
-  <span class="cmdbox" id="runcmd" onclick="copyText(this.textContent,'已複製啟動指令')" title="點擊複製學員啟動指令">flutter run --dart-define=USER=名字 --dart-define=HOST=localhost</span>
+  <span class="netbar-more" hidden>
+    <span class="cmdbox" id="wsurl">ws://localhost:8080/ws?user=名字</span>
+    <span class="cmdbox" id="runcmd">flutter run --dart-define=USER=名字 --dart-define=HOST=localhost</span>
+  </span>
   <div class="netbar-actions">
-    <button class="btn-dark" onclick="copyText($('wsurl').textContent,'已複製 WS 連線網址')">複製 WS</button>
+    <button class="btn-dark" onclick="copyText($('wsurl').textContent,'已複製 WS 連線網址')">複製 WS 網址</button>
+    <button class="btn-dark" onclick="copyText($('runcmd').textContent,'已複製學員啟動指令')">複製啟動指令</button>
     <button class="btn-dark" onclick="toggleWsFloat()">WS 測試視窗</button>
     <button class="btn-dark primary" onclick="openProj()">投影給同學</button>
   </div>
@@ -382,7 +400,7 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
 
 <div class="lessons">
   <div class="lessons-bar">
-    <span class="lessons-title">逐堂小抄</span>
+    <span class="lessons-title">今天上第幾堂</span>
     <div class="ltabs" id="ltabs"></div>
     <span class="lvwarn" id="lvWarn" hidden></span>
     <button class="xs" style="margin-left:auto" id="cheatToggle" onclick="toggleCheat()">收合</button>
@@ -400,9 +418,9 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
       </div>
       <div class="stats" id="kpis"></div>
       <div class="row">
-        <button class="fault" onclick="act({action:'drop',user:'@all'})" title="斷線並拒連 5 秒，2 秒後機器人偷發 3 句">全部踢斷 5 秒</button>
-        <button class="fault" onclick="act({action:'zombie',user:'@all'})" title="不斷線但 Server 不回封包（測心跳逾時）">全部設為假死</button>
-        <button onclick="act({action:'remove',user:'@offline'})" title="清除所有已離線的測試帳號與空私人房">清除離線</button>
+        <button class="fault" onclick="confirmAct('把所有在線的人踢斷，並拒絕重連 5 秒？',{action:'drop',user:'@all'})" title="斷線並拒連 5 秒，2 秒後機器人偷發 3 句">全部踢斷 5 秒</button>
+        <button class="fault" onclick="confirmAct('把所有在線的人設為假死？（連線不斷，但 Server 不再回應）',{action:'zombie',user:'@all'})" title="不斷線但 Server 不回封包（測心跳逾時）">全部設為假死</button>
+        <button onclick="confirmAct('清除所有已離線的學員與空的私人房？他們的水位線也會一起刪掉。',{action:'remove',user:'@offline'})" title="清除所有已離線的測試帳號與空私人房">清除離線</button>
         <span class="mut" style="font-size:12.5px;margin-left:auto">拒絕秒數</span>
         <input id="rejs" type="number" value="30" min="1" style="width:58px">
       </div>
@@ -418,6 +436,14 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
         <span class="block-sub">最近 3 次踢斷（0–40 秒）</span>
       </div>
       <div id="tl" class="mut" style="font-size:12.5px">尚未觸發踢斷。按上方「全部踢斷 5 秒」即可對比有無 Jitter。</div>
+    </div>
+
+    <div class="block">
+      <div class="block-head">
+        <h2>事件紀錄</h2>
+        <span class="block-sub">連線、拒絕、踢斷、失敗（最新在上）</span>
+      </div>
+      <div id="events" class="events"></div>
     </div>
   </div>
 
@@ -616,7 +642,8 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let sel=null, st=null, picked=new Set(), curIp='localhost', activeLesson=1, cheatOpen=false;
+const _savedLesson=+localStorage.getItem('lesson')||0;
+let sel=null, st=null, picked=new Set(), curIp='localhost', activeLesson=_savedLesson||1, cheatOpen=true, showEmptyRooms=false;
 
 const LESSONS=[
   {n:1,t:'接通收發',lv:'純字串 → 回音',
@@ -691,10 +718,24 @@ const OPEN={
   8:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0'},
   9:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0'},
 };
-let lessonPicked=false;
+let lessonPicked=!!_savedLesson;  // 記住上次選的堂：重新整理後不用再點
+function rememberLesson(n){activeLesson=n;lessonPicked=true;localStorage.setItem('lesson',n);}
+function confirmAct(msg,body,okMsg){if(confirm(msg))return act(body,okMsg);}
+function fmtTime(ms){const d=new Date(ms);return `${d.getMonth()+1}/${d.getDate()} ${d.toTimeString().slice(0,5)}`;}
+async function saveSnap(n){
+  const name='lesson-'+n, has=st?.snapshots?.[name];
+  if(has&&!confirm(`覆蓋第 ${n} 堂的存檔點（${fmtTime(has)}）？`))return;
+  await act({action:'snapshot_save',name},`已存成第 ${n} 堂開場`);renderCheat();
+}
+async function restoreSnap(n){
+  const name='lesson-'+n, has=st?.snapshots?.[name];
+  if(!has)return toast(`第 ${n} 堂還沒有存檔點`,true);
+  if(!confirm(`還原到第 ${n} 堂開場（${fmtTime(has)}）？\n\n目前所有訊息、分房、水位線都會換成存檔時的狀態，所有人會被踢下線再重連。\n學員 App 的本地資料若比存檔新，可能要刪掉 App 重裝。`))return;
+  await act({action:'snapshot_restore',name},`已還原到第 ${n} 堂開場`);
+}
 async function openLesson(n){
   const o=OPEN[n];
-  activeLesson=n;lessonPicked=true;renderCheat();
+  rememberLesson(n);renderCheat();
   const d=o.acts.find(a=>a.action==='delay');
   if(d)$('delay').value=d.ms;
   await runPreset(o.acts,`第 ${n} 堂開場完成：${o.note}`);
@@ -739,17 +780,22 @@ function renderCheat(){
   $('cheatBody').hidden=!cheatOpen;
   $('cheatToggle').textContent=cheatOpen?'收合':'展開';
   const o=OPEN[l.n];
-  const openBtn=o?`<button class="xs pri" onclick="openLesson(${l.n})" title="${o.note}">▶ 開場：${o.note}</button>`:'';
-  const btns=openBtn+(l.acts||[]).map(a=>`<button class="xs ${a.pri?'pri':a.danger?'fault':''}" onclick="${a.fn}">${a.label}</button>`).join('');
+  const openBtn=o?`<button class="pri open" onclick="openLesson(${l.n})" title="${o.note}">▶ 開場：${o.note}</button>`:'';
+  const btns=openBtn+(l.acts||[]).map(a=>`<button class="xs ${a.pri?'pri':a.danger?'fault':''}" onclick="${a.danger?`if(confirm('確定要「${a.label}」？'))`:''}${a.fn}">${a.label}</button>`).join('');
+  const snapAt=st?.snapshots?.['lesson-'+l.n];
   $('cheatBody').innerHTML=`
     <div class="ld-col"><h4>建議等級</h4><p><span class="kind lobby">${l.lv}</span></p></div>
     <div class="ld-col"><h4>課前與課中操作</h4><p>${l.op}</p><div class="ld-acts">${btns}</div></div>
-    <div class="ld-col"><h4>結尾鉤子</h4><p>${l.hook}</p></div>`;
+    <div class="ld-col"><h4>結尾鉤子</h4><p>${l.hook}</p></div>
+    <div class="ld-col ld-snap"><h4>存檔點（排練、弄亂時用）</h4>
+      <button class="xs" onclick="saveSnap(${l.n})">存成第 ${l.n} 堂開場</button>
+      <button class="xs" onclick="restoreSnap(${l.n})" ${snapAt?'':'disabled'}>還原第 ${l.n} 堂開場</button>
+      <span class="mut">${snapAt?'存於 '+fmtTime(snapAt):'還沒存過'}</span></div>`;
 }
 function pickLesson(n){
   if(activeLesson===n&&cheatOpen){cheatOpen=false;}
   else{activeLesson=n;cheatOpen=true;}
-  lessonPicked=true;renderCheat();lessonWarn();
+  rememberLesson(n);renderCheat();lessonWarn();
 }
 function toggleCheat(){cheatOpen=!cheatOpen;renderCheat();}
 function toast(msg,err){const el=$('toast');el.textContent=msg;el.classList.toggle('err',!!err);el.classList.add('show');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('show'),err?5000:1700);}
@@ -889,6 +935,7 @@ async function floodPairs(n){
 document.querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>act({action:'level',level:b.dataset.lv}));
 
 const _prevHtml={};
+let _snapKey='';
 function setHtml(id,html){
   if(_prevHtml[id]===html)return false;
   _prevHtml[id]=html;
@@ -939,9 +986,17 @@ function patchUsers(users){
 }
 
 async function tick(){
-  st=await (await fetch('/admin/state'+(sel?'?room='+encodeURIComponent(sel):''))).json();
+  try{
+    const r=await fetch('/admin/state'+(sel?'?room='+encodeURIComponent(sel):''));
+    if(!r.ok)throw r.status;
+    st=await r.json();
+  }catch(_){$('offline').hidden=false;return;}  // Server 關了或重開中：亮紅條，畫面先保留舊資料
+  $('offline').hidden=true;
   lessonWarn();
-  $('adm').textContent=st.admin?`講師：${st.admin}`:'未設定 --admin';
+  $('adm').textContent=st.admin?`講師：${st.admin}`:'未設定講師名字（啟動時加 --admin=名字，之後會記住）';
+  $('dataf').textContent=st.data?`存檔：${st.data.split('/').pop()}`:'⚠ 只放記憶體（--no-data），關掉就沒了';
+  setHtml('events',(st.events||[]).length?st.events.map(e=>`<div class="ev ${esc(e.kind)}"><time>${new Date(e.t).toTimeString().slice(0,8)}</time><span>${esc(e.text)}</span></div>`).join(''):'<div class="mut">還沒有事件。</div>');
+  if(_snapKey!==JSON.stringify(st.snapshots)){_snapKey=JSON.stringify(st.snapshots);renderCheat();}
   const ips=st.ips&&st.ips.length?st.ips:['localhost'];
   if(curIp==='localhost'&&ips[0]!=='localhost'){
     curIp=ips[0];
@@ -967,7 +1022,9 @@ async function tick(){
   setHtml('gusers',st.users.filter(u=>u.online).map(u=>`<label class="chip"><input type="checkbox" data-g="${esc(u.name)}" ${picked.has(u.name)?'checked':''}>${esc(u.name)}</label>`).join('')||'<span class="mut" style="font-size:12.5px">目前沒有在線學員可勾選</span>');
 
   $('roomCount').textContent=`${st.rooms.length} 間`;
-  setHtml('rooms',st.rooms.length?`<div class="room-list">${st.rooms.map(r=>`
+  const shownRooms=st.rooms.filter(r=>showEmptyRooms||r.members.length||r.id===sel);
+  const hiddenRooms=st.rooms.length-shownRooms.length;
+  setHtml('rooms',st.rooms.length?`<div class="room-list">${shownRooms.map(r=>`
     <div class="room ${r.id===sel?'sel':''}" data-r="${esc(r.id)}">
       <div class="room-top">
         <span class="room-name">${esc(r.name)}</span>
@@ -977,7 +1034,7 @@ async function tick(){
       <div class="room-members">
         ${r.members.map(m=>{const u=st.users.find(x=>x.name===m);return `<span class="rm"><i class="dot ${u&&u.online?'on':''}"></i>${esc(m)}</span>`}).join('')}
       </div>
-    </div>`).join('')}</div>`:'<div class="mut" style="font-size:12.5px;padding:8px 0">還沒有房間。學員連上後會自動建立私人房。</div>');
+    </div>`).join('')}</div>${hiddenRooms||showEmptyRooms?`<button class="xs room-more" onclick="showEmptyRooms=!showEmptyRooms;tick()">${showEmptyRooms?'收起沒有成員的房間':`顯示沒有成員的房間（${hiddenRooms}）`}</button>`:''}`:'<div class="mut" style="font-size:12.5px;padding:8px 0">還沒有房間。學員連上後會自動建立私人房。</div>');
 
   const room=st.rooms.find(r=>r.id===sel);
   $('emptyDetail').hidden=!!room;
@@ -1028,6 +1085,7 @@ document.addEventListener('click',e=>{
   const a=t.dataset.a,u=t.dataset.u;if(!a)return;
   if(a==='reject')act({action:'reject',user:u,seconds:+$('rejs').value||30});
   else if(a==='setread'){const i=document.querySelector(`[data-rd="${CSS.escape(u)}"]`);act({action:'read',room:sel,user:u,seq:+i.value});i.value='';i.blur();}
+  else if(a==='remove')confirmAct(`把 ${u} 斷線並從名單、房間、水位線裡移除？`,{action:a,user:u});
   else act({action:a,user:u});
 });
 renderCheat();
