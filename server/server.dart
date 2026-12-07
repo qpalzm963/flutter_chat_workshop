@@ -134,7 +134,13 @@ Future<void> main(List<String> args) async {
   _log('listening on :$port (LAN: $ipHint)  ws=/ws?user=  dashboard=http://localhost:$port/admin  '
       'admin=${admin ?? '(未設定)'}  level=${level.name}  data=${dataPath ?? '(只放記憶體)'}');
   await for (final req in server) {
-    _handle(req).catchError((Object e) => _log('error: $e'));
+    _handle(req).catchError((Object e) async {
+      _log('error: $e');
+      // 回一個錯誤，不要讓瀏覽器 / App 一直等（回應已經送出的話就算了）
+      try {
+        await _json(req, {'error': '$e'}, status: 500);
+      } catch (_) {}
+    });
   }
 }
 
@@ -142,6 +148,14 @@ Future<void> _handle(HttpRequest req) async {
   final seg = req.uri.pathSegments;
   final path = req.uri.path;
   if (path == '/ws') return _handleWs(req);
+  // 儀表板只給講師：只接受 Server 這台電腦自己（localhost）連進來；學員在同網段打開也不能操作
+  if (path == '/' || path.startsWith('/admin')) {
+    final local = req.connectionInfo?.remoteAddress.isLoopback ?? false;
+    if (!local) {
+      _log('denied dashboard from ${req.connectionInfo?.remoteAddress.address}');
+      return _json(req, {'error': '儀表板只開放 Server 本機（localhost）使用'}, status: 403);
+    }
+  }
   if (req.method == 'GET' && (path == '/' || path == '/admin')) {
     req.response.headers.contentType = ContentType.html;
     req.response.write(_dashboardHtml);
@@ -521,15 +535,48 @@ Map<String, dynamic> _adminState(String? selected) {
   };
 }
 
+/// 儀表板按鈕失敗時回 400 + 看得懂的原因，儀表板會跳紅色提示
+class _AdminError implements Exception {
+  _AdminError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 Future<void> _adminAction(HttpRequest req) async {
-  final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+  final Map<String, dynamic> body;
+  try {
+    body = jsonDecode(await utf8.decoder.bind(req).join()) as Map<String, dynamic>;
+  } catch (_) {
+    return _json(req, {'error': '看不懂的請求內容（不是 JSON）'}, status: 400);
+  }
+  _log('admin: $body');
+  try {
+    _runAdminAction(body);
+  } on _AdminError catch (e) {
+    _log('admin failed: $e');
+    return _json(req, {'error': e.message}, status: 400);
+  } on TypeError catch (e) {
+    _log('admin failed: $e');
+    return _json(req, {'error': '參數不完整或格式不對：${jsonEncode(body)}'}, status: 400);
+  }
+  _dirty = true;
+  return _json(req, {'ok': true});
+}
+
+void _runAdminAction(Map<String, dynamic> body) {
   final online = conns.keys.toList();
   List<String> who() => body['user'] == '@all' ? online : [body['user'] as String];
-  Room room() => rooms[body['room']] ?? (throw StateError('unknown room ${body['room']}'));
-  _log('admin: $body');
+  Room room() {
+    final id = body['room'];
+    if (id == null || id == '') throw _AdminError('請先在「房間列表」點選一間房間');
+    return rooms[id] ?? (throw _AdminError('找不到房間「$id」（可能已被刪除，請重新整理）'));
+  }
+
   switch (body['action']) {
     case 'level':
-      level = Level.values.byName(body['level'] as String);
+      final name = body['level'];
+      level = Level.values.firstWhere((l) => l.name == name, orElse: () => throw _AdminError('沒有「$name」這個等級'));
     case 'delay':
       delayMs = body['ms'] as int;
     case 'drop':
@@ -593,10 +640,8 @@ Future<void> _adminAction(HttpRequest req) async {
       }
       rooms.removeWhere((_, r) => r.kind == 'private' && r.members.isEmpty);
     default:
-      return _json(req, {'error': 'unknown action'}, status: 400);
+      throw _AdminError('不認得的操作：${body['action']}');
   }
-  _dirty = true;
-  return _json(req, {'ok': true});
 }
 
 // ───────────────────────── 存檔（--data=state.json）─────────────────────────
@@ -969,6 +1014,9 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
   opacity:0;pointer-events:none;z-index:60;transition:opacity .15s;
 }
 .toast.show{opacity:1}
+.toast.err{background:var(--fault)}
+.lvwarn[hidden]{display:none}
+.lvwarn{font-size:12.5px;color:var(--warn);background:var(--warn-tint);border:1px solid var(--warn);border-radius:4px;padding:3px 8px;display:flex;align-items:center;gap:8px}
 
 /* Floating WS Test Window */
 .ws-float{
@@ -1072,6 +1120,7 @@ tbody tr:hover{background:rgba(22,23,26,.025)}
   <div class="lessons-bar">
     <span class="lessons-title">逐堂小抄</span>
     <div class="ltabs" id="ltabs"></div>
+    <span class="lvwarn" id="lvWarn" hidden></span>
     <button class="xs" style="margin-left:auto" id="cheatToggle" onclick="toggleCheat()">收合</button>
   </div>
   <div class="lessons-detail" id="cheatBody"></div>
@@ -1310,7 +1359,6 @@ const LESSONS=[
     op:'開場切「純字串」並按「各自私人房」。學員改送 JSON 後切「回音」，最後切「全班大廳」互傳。',
     hook:'對一位學員按「假死」，讓大家看到連線正常卻收不到訊息，引出第 2 堂心跳。',
     acts:[
-      {label:'① 課前：純字串 + 私人房',pri:1,fn:"runPreset([{action:'level',level:'raw'},{action:'delay',ms:0},{action:'assign',mode:'private'}],'已切到純字串並分私人房')"},
       {label:'② 切到回音',fn:"act({action:'level',level:'echo'})"},
       {label:'③ 切全班大廳',fn:"act({action:'assign',mode:'lobby'})"},
       {label:'開 WS 測試視窗',fn:"toggleWsFloat()"}
@@ -1319,7 +1367,6 @@ const LESSONS=[
     op:'學員自行輸入 <code>/zombie</code> 測 15 秒內自動重連。接著按「全部踢斷 5 秒」，用時間軸對比有無 Jitter。',
     hook:'趁斷線 5 秒在大廳發言，連回後漏掉訊息，留伏筆到第 7 堂補洞。',
     acts:[
-      {label:'課前：切到回音',pri:1,fn:"runPreset([{action:'level',level:'echo'},{action:'delay',ms:0}],'已切到回音模式')"},
       {label:'全部踢斷 5 秒 (/drop @all)',danger:1,fn:"act({action:'drop',user:'@all'})"},
       {label:'全部設為假死 (/zombie @all)',danger:1,fn:"act({action:'zombie',user:'@all'})"}
     ]},
@@ -1327,65 +1374,99 @@ const LESSONS=[
     op:'選取房間按「+1000」灌入訊息，測試反轉列表順暢度與「有新訊息」提示。',
     hook:'上方全域延遲按「設為 2 秒」，感受送出卡頓，引出第 4 堂樂觀更新。',
     acts:[
-      {label:'課前：切到回音',pri:1,fn:"act({action:'level',level:'echo'})"},
       {label:'選取房灌 +1000 則',fn:"floodSelected(1000)"},
-      {label:'結尾鉤子：設延遲 2 秒',fn:"$('delay').value=2000;act({action:'delay',ms:2000});toast('全域延遲已設為 2000ms')"}
+      {label:'結尾鉤子：設延遲 2 秒',fn:"$('delay').value=2000;act({action:'delay',ms:2000},'全域延遲已設為 2000ms')"}
     ]},
   {n:4,t:'ACK 冪等',lv:'ACK (L4+)',
     op:'開場切「ACK」，先保留 2 秒延遲示範秒上屏再按「歸零」。學員用 <code>/delay</code>、<code>/fail</code> 測重試去重。',
     hook:'請學員殺掉 App 重開，對話全部清空，引出第 5 堂本地 DB。',
     acts:[
-      {label:'① 開場：切 ACK + 維持 2s 延遲',pri:1,fn:"$('delay').value=2000;runPreset([{action:'level',level:'ack'},{action:'delay',ms:2000}],'已切到 ACK（延遲 2 秒）')"},
-      {label:'② 示範完：延遲歸零',fn:"$('delay').value=0;act({action:'delay',ms:0});toast('延遲已歸零')"}
+      {label:'示範完：延遲歸零',fn:"$('delay').value=0;act({action:'delay',ms:0},'延遲已歸零')"}
     ]},
   {n:5,t:'本地 DB',lv:'ACK (L4+)',
     op:'課前按「兩兩一組」，第 5～7 堂固定不換房。驗收時對學員按「拒絕」30 秒，重開 App 確認離線秒開。',
     hook:'刪掉 App 重裝模擬換新手機，畫面變空白，引出第 6 堂歷史分頁。',
-    acts:[
-      {label:'課前：切 ACK + 兩兩一組',pri:1,fn:"runPreset([{action:'level',level:'ack'},{action:'delay',ms:0},{action:'assign',mode:'pairs'}],'已切到 ACK 並兩兩分組')"}
-    ]},
+    acts:[]},
   {n:6,t:'歷史分頁',lv:'ACK (L4+)',
     op:'課前按「兩人房各灌 300 則」。學員重裝進房應載入最新 50 則，往上滑無縫載入更舊訊息。',
     hook:'對某學員按「拒絕」30 秒，請夥伴傳 3 句，解封後漏訊，引出第 7 堂補洞。',
     acts:[
-      {label:'課前：兩人房各灌 300 則',pri:1,fn:"floodPairs(300)"}
+      {label:'課前：兩人房各灌 300 則',fn:"floodPairs(300)"}
     ]},
   {n:7,t:'補洞補送',lv:'ACK (L4+)',
     op:'學員輸入 <code>/drop</code> 驗證自動補回機器人 3 句；再「拒絕」30 秒期間送 3 則，解封後自動依序補送。',
     hook:'建立自訂群組拉 3 人，學員還沒有房間列表看不到，引出第 8 堂。',
     acts:[
-      {label:'確認切到 ACK',pri:1,fn:"act({action:'level',level:'ack'})"},
       {label:'全部踢斷 5 秒 (/drop @all)',danger:1,fn:"act({action:'drop',user:'@all'})"}
     ]},
   {n:8,t:'房間列表',lv:'ACK (L4+)',
     op:'解除換房限制。勾選學員按「建立並拉人」，確認列表即時跳出新群組；學員間互開私聊。',
     hook:'提問「怎麼知道對方讀了沒」，引出第 9 堂已讀水位線。',
     acts:[
-      {label:'確認切到 ACK',pri:1,fn:"act({action:'level',level:'ack'})"},
       {label:'全選在線學員（準備拉群）',fn:"toggleAllGroup()"}
     ]},
   {n:9,t:'已讀未讀',lv:'ACK (L4+)',
     op:'點選房間觀察水位線隨捲動前進。將學員水位線設回 50 再按「+300」，驗證未讀 300 與進房定位。',
     hook:'全部功能完成，進入第 10 堂系統設計研討會。',
     acts:[
-      {label:'選取房灌 +300 則',pri:1,fn:"floodSelected(300)"},
+      {label:'選取房灌 +300 則',fn:"floodSelected(300)"},
       {label:'選取房全員已讀歸零',fn:"resetSelectedReads(0)"}
     ]}
 ];
 
+// 每堂「開場」：一次把等級、延遲、分房設好（重按也沒關係）。want = 這堂上課中該有的狀態，不符就在小抄列亮黃燈
+const LV_NAME={raw:'純字串',echo:'回音',ack:'ACK'};
+const OPEN={
+  1:{acts:[{action:'level',level:'raw'},{action:'delay',ms:0},{action:'assign',mode:'private'}],want:{lv:['raw','echo'],delay:0},note:'純字串＋延遲 0＋各自私人房'},
+  2:{acts:[{action:'level',level:'echo'},{action:'delay',ms:0}],want:{lv:['echo'],delay:0},note:'回音＋延遲 0'},
+  3:{acts:[{action:'level',level:'echo'},{action:'delay',ms:0}],want:{lv:['echo']},note:'回音＋延遲 0'},
+  4:{acts:[{action:'level',level:'ack'},{action:'delay',ms:2000}],want:{lv:['ack']},note:'ACK＋延遲 2 秒（示範完再歸零）'},
+  5:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0},{action:'assign',mode:'pairs'}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0＋兩兩一組'},
+  6:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0（沿用兩人組）'},
+  7:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0（沿用兩人組）'},
+  8:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0'},
+  9:{acts:[{action:'level',level:'ack'},{action:'delay',ms:0}],want:{lv:['ack'],delay:0},note:'ACK＋延遲 0'},
+};
+let lessonPicked=false;
+async function openLesson(n){
+  const o=OPEN[n];
+  activeLesson=n;lessonPicked=true;renderCheat();
+  const d=o.acts.find(a=>a.action==='delay');
+  if(d)$('delay').value=d.ms;
+  await runPreset(o.acts,`第 ${n} 堂開場完成：${o.note}`);
+}
+function lessonWarn(){
+  const w=OPEN[activeLesson]?.want, el=$('lvWarn');
+  if(!lessonPicked||!w||!st){el.hidden=true;return;}  // 還沒選今天上第幾堂就不比對，免得一打開就誤報
+  const bad=[];
+  if(!w.lv.includes(st.level))bad.push(`等級應為 ${w.lv.map(l=>LV_NAME[l]).join(' 或 ')}，目前是 ${LV_NAME[st.level]||st.level}`);
+  if(w.delay!=null&&st.delay_ms!==w.delay)bad.push(`延遲應為 ${w.delay}ms，目前是 ${st.delay_ms}ms`);
+  el.hidden=!bad.length;
+  el.innerHTML=bad.length?`⚠ 第 ${activeLesson} 堂：${bad.join('；')} <button class="xs" onclick="openLesson(${activeLesson})">按開場修正</button>`:'';
+}
+// 所有儀表板操作都走這裡：失敗就跳紅色提示（原因由 Server 回傳），成功才顯示 okMsg
+async function post(body){
+  try{
+    const r=await fetch('/admin/action',{method:'POST',body:JSON.stringify(body)});
+    if(r.ok)return true;
+    let m='HTTP '+r.status;
+    try{m=(await r.json()).error||m}catch(_){}
+    toast('操作失敗：'+m,true);
+  }catch(_){toast('連不上 Server：確認 server.dart 還開著',true);}
+  return false;
+}
 async function runPreset(actions,msg){
-  for(const a of actions){await fetch('/admin/action',{method:'POST',body:JSON.stringify(a)});}
-  toast(msg);tick();
+  for(const a of actions){if(!await post(a)){tick();return false;}}
+  toast(msg);tick();return true;
 }
 function floodSelected(n){
-  if(!sel)return toast('請先在中間「房間列表」點選一間房間');
-  act({action:'flood',room:sel,n});toast(`已對 ${sel} 灌入 ${n} 則訊息`);
+  if(!sel)return toast('請先在中間「房間列表」點選一間房間',true);
+  act({action:'flood',room:sel,n},`已對 ${sel} 灌入 ${n} 則訊息`);
 }
 async function resetSelectedReads(seq){
   const room=st?.rooms?.find(r=>r.id===sel);
-  if(!room)return toast('請先在中間「房間列表」點選一間房間');
-  for(const m of room.members){await fetch('/admin/action',{method:'POST',body:JSON.stringify({action:'read',room:sel,user:m,seq})});}
-  toast(`已將 ${room.name} 全員已讀設為 ${seq}`);tick();
+  if(!room)return toast('請先在中間「房間列表」點選一間房間',true);
+  await runPreset(room.members.map(m=>({action:'read',room:sel,user:m,seq})),`已將 ${room.name} 全員已讀設為 ${seq}`);
 }
 
 function renderCheat(){
@@ -1393,7 +1474,9 @@ function renderCheat(){
   const l=LESSONS.find(x=>x.n===activeLesson);
   $('cheatBody').hidden=!cheatOpen;
   $('cheatToggle').textContent=cheatOpen?'收合':'展開';
-  const btns=(l.acts||[]).map(a=>`<button class="xs ${a.pri?'pri':a.danger?'fault':''}" onclick="${a.fn}">${a.label}</button>`).join('');
+  const o=OPEN[l.n];
+  const openBtn=o?`<button class="xs pri" onclick="openLesson(${l.n})" title="${o.note}">▶ 開場：${o.note}</button>`:'';
+  const btns=openBtn+(l.acts||[]).map(a=>`<button class="xs ${a.pri?'pri':a.danger?'fault':''}" onclick="${a.fn}">${a.label}</button>`).join('');
   $('cheatBody').innerHTML=`
     <div class="ld-col"><h4>建議等級</h4><p><span class="kind lobby">${l.lv}</span></p></div>
     <div class="ld-col"><h4>課前與課中操作</h4><p>${l.op}</p><div class="ld-acts">${btns}</div></div>
@@ -1402,10 +1485,10 @@ function renderCheat(){
 function pickLesson(n){
   if(activeLesson===n&&cheatOpen){cheatOpen=false;}
   else{activeLesson=n;cheatOpen=true;}
-  renderCheat();
+  lessonPicked=true;renderCheat();lessonWarn();
 }
 function toggleCheat(){cheatOpen=!cheatOpen;renderCheat();}
-function toast(msg){const el=$('toast');el.textContent=msg;el.classList.add('show');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('show'),1700);}
+function toast(msg,err){const el=$('toast');el.textContent=msg;el.classList.toggle('err',!!err);el.classList.add('show');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('show'),err?5000:1700);}
 function copyText(text,msg){navigator.clipboard?.writeText(text);toast(msg||('已複製：'+text));}
 function syncConnText(){
   const port=st?.port||8080;
@@ -1526,9 +1609,9 @@ $('wsfMsg').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='E
 })();
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('projModal').hidden=true;$('helpModal').hidden=true;}});
 
-async function act(body){await fetch('/admin/action',{method:'POST',body:JSON.stringify(body)});tick();}
+async function act(body,okMsg){const ok=await post(body);if(ok&&okMsg)toast(okMsg);tick();return ok;}
 function say(){const t=$('say').value.trim();if(!t)return;act({action:'say',room:sel,text:t});$('say').value='';}
-function mkGroup(){if(!picked.size)return alert('請先勾選要加入群組的在線學員');act({action:'group',name:$('gname').value||'群組',users:[...picked]});picked.clear();toast('已建立群組並推送通知');}
+function mkGroup(){if(!picked.size)return alert('請先勾選要加入群組的在線學員');act({action:'group',name:$('gname').value||'群組',users:[...picked]},'已建立群組並推送通知');picked.clear();}
 function toggleAllGroup(){
   const online=(st?.users||[]).filter(u=>u.online).map(u=>u.name);
   if(online.length&&online.every(u=>picked.has(u)))picked.clear();else online.forEach(u=>picked.add(u));
@@ -1537,8 +1620,7 @@ function toggleAllGroup(){
 async function floodPairs(n){
   const pairs=(st?.rooms||[]).filter(r=>r.kind==='pair');
   if(!pairs.length)return alert('目前沒有兩人組房間，請先按「兩兩一組」分房');
-  for(const r of pairs){await fetch('/admin/action',{method:'POST',body:JSON.stringify({action:'flood',room:r.id,n})});}
-  toast(`已替 ${pairs.length} 個兩人房各灌入 ${n} 則訊息`);tick();
+  await runPreset(pairs.map(r=>({action:'flood',room:r.id,n})),`已替 ${pairs.length} 個兩人房各灌入 ${n} 則訊息`);
 }
 document.querySelectorAll('[data-lv]').forEach(b=>b.onclick=()=>act({action:'level',level:b.dataset.lv}));
 
@@ -1594,6 +1676,7 @@ function patchUsers(users){
 
 async function tick(){
   st=await (await fetch('/admin/state'+(sel?'?room='+encodeURIComponent(sel):''))).json();
+  lessonWarn();
   $('adm').textContent=st.admin?`講師：${st.admin}`:'未設定 --admin';
   const ips=st.ips&&st.ips.length?st.ips:['localhost'];
   if(curIp==='localhost'&&ips[0]!=='localhost'){
