@@ -225,11 +225,26 @@ class LocalMessageStore {
     return rows.isEmpty ? null : Room.fromRow(rows.single);
   }
 
-  /// GET /rooms 與 room_added：Server 說了算（含我的水位線），並寫入每個人的已讀位置
+  /// GET /rooms 與 room_added：房間資料以 Server 為準，並寫入每個人的已讀位置。
+  /// last_seq 與 my_read_seq 取 max、不倒退：列表可能比 WS 事件晚到（舊快照），
+  /// 而自己的訊息被 ACK 時本地水位線已先推到該 seq。講師強制設回走的是 read 事件（setRead）。
   Future<void> upsertRooms(List<Map<String, dynamic>> json) async {
     final batch = _db.batch();
     for (final j in json) {
-      batch.insert('rooms', Room.fromServer(j).toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+      final r = Room.fromServer(j);
+      batch.rawInsert(
+        '''
+        INSERT INTO rooms(id, name, kind, members, last_seq, last_sender, last_text, last_ts, my_read_seq)
+        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          name = excluded.name, kind = excluded.kind, members = excluded.members,
+          last_sender = CASE WHEN excluded.last_seq >= last_seq THEN excluded.last_sender ELSE last_sender END,
+          last_text = CASE WHEN excluded.last_seq >= last_seq THEN excluded.last_text ELSE last_text END,
+          last_ts = CASE WHEN excluded.last_seq >= last_seq THEN excluded.last_ts ELSE last_ts END,
+          last_seq = MAX(last_seq, excluded.last_seq),
+          my_read_seq = MAX(my_read_seq, excluded.my_read_seq)''',
+        [r.id, r.name, r.kind, r.members.join(','), r.lastSeq, r.lastSender, r.lastText, r.lastTs, r.myReadSeq],
+      );
       (j['reads'] as Map).forEach(
         (user, seq) => batch.insert('reads', {
           'room_id': j['id'],
@@ -275,7 +290,9 @@ class LocalMessageStore {
     }
   }
 
-  /// Server 推來的已讀事件（含講師把我的水位線設回去）：照單全收
+  /// Server 推來的已讀事件：照單全收，不取 max。
+  /// 刻意的：講師可以在儀表板把某人的水位線設回去（第 9 堂示範大量未讀），這時要能往回退。
+  /// 一般情況 Server 的水位線只會前進（_setRead 擋掉倒退），所以不會誤退。
   Future<void> setRead(String roomId, String user, int seq, {required bool isMe}) async {
     await _db.insert('reads', {
       'room_id': roomId,
