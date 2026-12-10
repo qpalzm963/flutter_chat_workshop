@@ -37,7 +37,6 @@ class ChatController extends Notifier<ChatState> {
     socket.status.addListener(onStatus);
     final sub = socket.events.listen(_onEvent);
     ref.onDispose(() {
-      // TODO(第 4 堂) ④ dispose 時把所有 ACK Timer 全部取消
       socket.status.removeListener(onStatus);
       sub.cancel();
       socket.dispose();
@@ -61,15 +60,10 @@ class ChatController extends Notifier<ChatState> {
   // TODO(第 4 堂) ② 送出：先插入一筆 sending，再送 JSON
   //   提示：用 uuid 套件產生 client_msg_id，跟著 JSON 一起送。氣泡已經有三種圖示，把 status 傳進去就好。
   //        先插入：state = state.copyWith(messages: [msg, ...state.messages])
-  // TODO(第 4 堂) ④ 送出後 5 秒沒收到 ack，改成 failed
-  //   提示：每一則開一個 Timer，收到 ack 就取消。dispose 時記得全部取消。
   void send(String text) => socket.send({'type': 'send', 'sender': me, 'text': text});
 
   /// 點紅點重試
-  void retry(Message msg) {
-    // TODO(第 4 堂) ⑤ 點紅點重試：把它改回 sending，再送一次
-    //   提示：氣泡的 onRetry 已經接好，會呼叫 retry(m)。
-  }
+  void retry(Message msg) {}
 }
 
 /// 以使用者名稱為參數的聊天室 Controller Provider（autoDispose：離開聊天頁自動清理）
