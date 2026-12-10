@@ -32,8 +32,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   void _onScroll() {
-    // TODO(第 6 堂) ③ 快捲到頂呼叫 loadOlder()
-    //   提示：reverse 列表的「頂端」是 maxScrollExtent，不是 0。
     if (_hasUnseen && _isAtBottom) setState(() => _hasUnseen = false);
   }
 
@@ -83,7 +81,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 ListView.builder(
                   controller: _scroll,
                   reverse: true, // Bottom-anchored：index 0 = 最新 = 最底
-                  // TODO(第 6 堂) ③ 在列表最上面放 LoadingOlderIndicator（itemCount 加 1，最後一個 index 就是它）
                   itemCount: list.length,
                   itemBuilder: (context, i) {
                     final m = list[i];

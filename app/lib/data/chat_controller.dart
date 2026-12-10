@@ -107,12 +107,6 @@ class ChatController extends Notifier<ChatState> {
   }
 
   /// 快捲到頂時由 UI 呼叫
-  // TODO(第 6 堂) ③ 快捲到頂呼叫 loadOlder()：本地還有就開大視窗；不夠才用最舊 seq 打 before_seq
-  //   提示：本地總數 store.count() 大於 limit 就把 limit 加一頁；否則用 store.oldestSeq() 打 before_seq，
-  //   寫進 DB，limit 加上拿到的筆數。
-  // TODO(第 6 堂) ④ 載入中不要重複打；判斷「沒有更早的訊息了」
-  //   提示：捲動事件一秒會觸發很多次。拿到的不足一頁，或最舊的已經是 #1，就停。
-  //   用 ChatState 的 loadingOlder 旗標當 Guard；非同步回來後先檢查 ref.mounted 再改 state。
   Future<void> loadOlder() async {}
 }
 
@@ -127,9 +121,6 @@ final localMessageStoreProvider = FutureProvider.autoDispose.family<LocalMessage
 );
 
 /// 訊息列表（最新在前）：直接接 DB 的 Stream
-// TODO(第 6 堂) ② watchMessages 加上 limit：只查本地最新的 N 則
-//   提示：limit 放進 ChatState（int，預設 50）。DB 變了要重查，limit 變大也要重查：
-//   這裡 ref.watch(chatControllerProvider(me).select((s) => s.limit))，變大時 Provider 會重新訂閱。
 final messagesProvider = StreamProvider.autoDispose.family<List<Message>, String>((ref, me) {
   return ref.watch(localMessageStoreProvider(me)).requireValue.watchMessages();
 });

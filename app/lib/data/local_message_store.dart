@@ -43,9 +43,6 @@ class LocalMessageStore {
 
   /// 最新在前（index 0），配合 ListView(reverse: true)。還沒拿到 seq 的排最前面。
   /// 先查一次，之後每收到一次「資料變了」的通知就重查。
-  // TODO(第 6 堂) ② watchMessages 加上 limit：只查本地最新的 N 則
-  //   提示：加一個 int limit 參數（Provider 在 limit 變大時會重新訂閱）。DB 變了要重查。
-  //   全表查詢 SELECT * FROM messages 後面要加 LIMIT ?。
   Stream<List<Message>> watchMessages() async* {
     yield await _queryAll();
     await for (final _ in _changes.stream) {
