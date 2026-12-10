@@ -10,9 +10,6 @@ import 'connection_banner.dart';
 import 'loading_older_indicator.dart';
 import 'message_bubble.dart';
 
-// TODO(第 8 堂) ② 連線搬到 App 層級：ChatService 管 ACK / 逾時 / 補送，ChatController 每房一個
-//   這裡：改吃 (me, room)：ChatController 的 Provider 參數改用 ChatArgs (me: _me, roomId: widget.room.id)、
-//   標題用 room.titleFor(_me)；連線橫幅（ConnectionBanner）已經是看 connectionStatusProvider(me)
 class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({super.key, required this.me});
 

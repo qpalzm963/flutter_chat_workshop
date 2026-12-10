@@ -62,10 +62,6 @@ class LocalMessageStore {
     return LocalMessageStore._(db);
   }
 
-  // TODO(第 8 堂) ③ Message 加 roomId，送出帶 room_id；查詢、分頁、補洞都加房間條件
-  //   這裡：下面的查詢、分頁、補洞都要加上房間條件（room_id）
-  //   提示：syncCursor、oldestSeq、count……一個一個檢查。有沒有哪一個查詢，不應該加房間條件？
-
   /// 本地查詢視窗：只撈最新 [limit] 則，最新在前（index 0），配合 reverse 列表。
   /// 還沒拿到 seq 的（自己剛送出的）排最前面。DB 變動會重新查詢；limit 變大由呼叫端（Provider）重新訂閱。
   Stream<List<Message>> watchMessages(int limit) {
@@ -192,9 +188,4 @@ class LocalMessageStore {
     await _db.insert('rooms', room.toRow(), conflictAlgorithm: ConflictAlgorithm.ignore);
     _roomChanges.add(null);
   }
-
-  // TODO(第 8 堂) ④ 房間列表：連上就 GET /rooms 寫進 DB；收到 room_added 就新增；新訊息更新預覽
-  //   這裡：upsertRooms（GET /rooms 與 room_added：Server 說了算）、updatePreview（新訊息更新該房預覽）、
-  //   adoptLegacyMessages（第一次拿到房間列表時，把舊訊息歸到 assigned_room_id）
-  //   提示：預覽只能往前走：晚到的舊訊息，不能蓋掉比較新的那一句。
 }

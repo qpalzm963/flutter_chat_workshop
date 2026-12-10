@@ -80,9 +80,6 @@ class _NamePageState extends State<NamePage> {
   }
 }
 
-// TODO(第 8 堂) ② 連線搬到 App 層級：ChatService 管 ACK / 逾時 / 補送，ChatController 每房一個
-//   這裡：改進房間列表 RoomListPage(me: user)（開 DB、建立 ChatService 並 start() 已由 chatServiceProvider 做好）
-
 /// 開 DB、建立 App 層級的唯一連線（chatServiceProvider），然後進聊天頁。
 /// 這個頁面一直 watch 著 service：只要它還在 Navigator 裡，連線就不會被 autoDispose 掉
 class _Boot extends ConsumerWidget {

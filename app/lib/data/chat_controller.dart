@@ -21,14 +21,6 @@ class ChatRoomState {
   }
 }
 
-// TODO(第 8 堂) ② 連線搬到 App 層級：ChatService 管 ACK / 逾時 / 補送，ChatController 每房一個
-//   這裡：ChatController 改成每個房間一個（吃 ChatArgs (me, roomId)，Provider 的 family 參數也改成 ChatArgs），
-//   只處理自己房間的 message（依 room_id 過濾）；送出時帶 room_id，ACK / 逾時 / 補送交給 ChatService
-//   提示：只收 room_id 是自己的 message。ACK 為什麼不用看 room_id？
-// TODO(第 8 堂) 重連時只對「開著的房間」補洞，其他房間點進去再補
-//   做法：ChatController 每房一個，在 build() 用 ref.listen(connectionStatusProvider(me), ...) 只對自己這間房 _sync；
-//   補送（outbox）交給 ChatService（目前也在這裡 _flushOutbox）
-
 /// 單向資料流：
 ///   UI ──send()──▶ DB(sending) ──▶ WS
 ///   WS ──寫入──▶ DB ──Stream(Provider)──▶ UI
@@ -94,8 +86,6 @@ class ChatController extends Notifier<ChatRoomState> {
 
   // ───────────── 發送：Optimistic UI + ACK + 冪等 ─────────────
 
-  // TODO(第 8 堂) ③ Message 加 roomId，送出帶 room_id；查詢、分頁、補洞都加房間條件
-  //   這裡：send / _transmit 帶 room_id；_sync、loadOlder 的查詢與 API 都加房間條件
   Future<void> send(String text) async {
     final msg = Message(
       clientMsgId: _uuid.v4(),

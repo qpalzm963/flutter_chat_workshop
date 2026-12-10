@@ -19,11 +19,7 @@ class _RoomListPageState extends ConsumerState<RoomListPage> {
 
   ChatService get _service => ref.read(chatServiceProvider(_me)).requireValue;
 
-  void _open(Room room) {
-    // TODO(第 8 堂) ⑤ 私聊：讓列表的 _open 打開 ChatPage(me, room)
-    //   提示：starter 已經算好 dm:A:B，也在本地先建房。送出第一句時，Server 那邊會發生什麼事？
-    //   這裡：打開這個房間的聊天頁：ChatPage 要改成吃 (me, room)
-  }
+  void _open(Room room) {}
 
   /// 私聊：選線上學員 → 算出 dm:A:B → 先在本地建房，第一則送出時 Server 自動建房
   Future<void> _newDm() async {

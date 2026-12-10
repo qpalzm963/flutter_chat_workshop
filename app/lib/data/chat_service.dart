@@ -8,13 +8,6 @@ import 'history_api.dart';
 import 'local_message_store.dart';
 
 /// App 層級：全 App 唯一的一條連線。房間列表頁和每個房間的 ChatController 都透過它收送。
-// TODO(第 8 堂) ② 連線搬到 App 層級：ChatService 管 ACK / 逾時 / 補送，ChatController 每房一個
-//   這裡：把 ACK / 逾時 / 補送從 ChatController 搬到這裡：ACK 只看 client_msg_id，沒開著的房間也可能有待送的訊息
-//   提示：starter 已用 chatServiceProvider 開好 DB、建立 ChatService 並 start()。
-//   ChatController 改吃 ChatArgs (me, roomId)，從 chatServiceProvider 拿 service，只收 room_id 是自己的 message。ACK 為什麼不用看 room_id？
-// TODO(第 8 堂) ④ 房間列表：連上就 GET /rooms 寫進 DB；收到 room_added 就新增；新訊息更新預覽
-//   這裡：連上就重拉房間列表（api.fetchRooms → store.upsertRooms，再 adoptLegacyMessages）、room_added 新增、任何房間的新訊息更新預覽
-//   提示：預覽只能往前走：晚到的舊訊息，不能蓋掉比較新的那一句。
 class ChatService {
   ChatService({required this.me, required this.store, HistoryApi? api})
     : api = api ?? HistoryApi(me),
