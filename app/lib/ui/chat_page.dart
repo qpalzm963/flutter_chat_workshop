@@ -23,11 +23,6 @@ class ChatPage extends ConsumerStatefulWidget {
 
 // TODO(第 9 堂) ① 回報已讀：可見最大 seq → Debounce 500ms → {"type":"read","room_id","seq"}
 //   這裡：用 SeqTracker（ui/seq_tracker.dart）包住氣泡，捲動時算出畫面上看得到的最大 seq，呼叫 controller 的 onVisibleMaxSeq
-// TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
-//   這裡：ref.watch(readsProvider(_args)) 算出自己訊息的 MessageBubble.readLabel（一對一顯示「已讀」，群組顯示「已讀 N」）
-// TODO(第 9 堂) ④ 進房定位第一則未讀：center key + 分隔線 +「跳到最新 ↓」
-//   這裡：CustomScrollView 的 center / anchor 定位到第一則未讀（UnreadDivider 分隔線），
-//   未讀不在本地時顯示「上方還有幾則未讀」，定位模式下亮「跳到最新」
 class _ChatPageState extends ConsumerState<ChatPage> {
   final _scroll = ScrollController();
 

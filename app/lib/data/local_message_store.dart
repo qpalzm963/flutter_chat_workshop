@@ -226,9 +226,6 @@ class LocalMessageStore {
   }
 
   /// GET /rooms 與 room_added：Server 說了算
-  // TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
-  //   這裡：房間 JSON 裡的 reads（每個人的已讀位置）也要寫進 reads 表，並通知 _readChanges
-  //   提示：GET /rooms 回來的 reads（每個人讀到哪）也要寫進去。
   Future<void> upsertRooms(List<Map<String, dynamic>> json) async {
     final batch = _db.batch();
     for (final j in json) {
@@ -269,9 +266,6 @@ class LocalMessageStore {
     }
   }
 
-  // TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
-  //   這裡：setRead：Server 推來的已讀事件寫進 reads；是我自己的就同時更新 rooms.my_read_seq
-  //   提示：收到的 read 是自己的呢？講師把你的水位線設回去的時候，要不要照收？
   // TODO(第 9 堂) ① 回報已讀：可見最大 seq → Debounce 500ms → {"type":"read","room_id","seq"}
   //   這裡：advanceMyRead：我的水位線只能前進（回傳有沒有前進）
   //   提示：水位線只能往前推：在哪幾個地方擋？送不出去（斷線）的話，本地水位線要不要先前進？

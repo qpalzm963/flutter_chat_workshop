@@ -43,12 +43,6 @@ class ChatController extends Notifier<ChatRoomState> {
   final _uuid = const Uuid();
   StreamSubscription<Map<String, dynamic>>? _sub;
 
-  // TODO(第 9 堂) ④ 進房定位第一則未讀：center key + 分隔線 +「跳到最新 ↓」
-  //   這裡：在 ChatRoomState 加 ready / firstUnreadSeq / unreadAbove，新增 open()（build() 用 Future.microtask 呼叫）：
-  //   先補洞，再用 room.myReadSeq 判斷第一則未讀在不在本地（store.hasSeq），在的話用 store.countFrom 把 limit 開大。
-  //   提示：open() 先補洞，再判斷第一則未讀在不在本地。本地查詢視窗（limit）要夠大，才裝得下從 #51 到最新。
-  //   不在本地：停在最底，提示上方還有幾則未讀。
-
   @override
   ChatRoomState build() {
     service = ref.read(chatServiceProvider(me)).requireValue;

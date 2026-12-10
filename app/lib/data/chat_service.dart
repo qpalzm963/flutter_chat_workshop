@@ -13,10 +13,6 @@ import 'local_message_store.dart';
 /// - 發送 / ACK / 逾時 / 補送（outbox）：ACK 只看 client_msg_id，跟哪個房間、房間有沒有開著無關
 /// - 房間列表：連上就重拉 GET /rooms；room_added 新增；任何房間的新訊息更新預覽
 /// 訊息本身由開著的那個房間的 ChatController 寫進 DB（沒開的房間只更新預覽，點進去再補洞）。
-// TODO(第 9 堂) ② 收到 read 寫進 reads 表；自己的訊息顯示「已讀」/「已讀 N」
-//   這裡：_onEvent 收到 {"type":"read"} 時寫進 DB（store.setRead）
-//   提示：GET /rooms 回來的 reads（每個人讀到哪）也要寫進去。
-//   收到的 read 是自己的呢？講師把你的水位線設回去的時候，要不要照收？
 // TODO(第 9 堂) ① 回報已讀：可見最大 seq → Debounce 500ms → {"type":"read","room_id","seq"}
 //   這裡：reportRead(roomId, seq)：只往前推，經 WS 回報；送得出去才推進本地水位線（store.advanceMyRead）
 //   提示：水位線只能往前推：在哪幾個地方擋？送不出去（斷線）的話，本地水位線要不要先前進？
