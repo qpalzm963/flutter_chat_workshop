@@ -36,8 +36,6 @@ class ChatController extends Notifier<ChatState> {
   late ChatSocket socket;
 
   /// 本地 DB（SSOT）。_Boot 等 DB 開好才會進到聊天室，所以這裡一定有值。
-  // TODO(第 5 堂) ① ChatController 的記憶體 _list 拿掉，改用 LocalMessageStore
-  //   提示：ChatState.messages、_setMessages、_update 都可以刪。ack 計時器留著。
   late LocalMessageStore store;
 
   static const ackTimeout = Duration(seconds: 5);
@@ -70,8 +68,6 @@ class ChatController extends Notifier<ChatState> {
 
   // ───────────── 發送：Optimistic UI + ACK + 冪等 ─────────────
 
-  // TODO(第 5 堂) ③ 送出寫 sending、收到 ack 呼叫 markSent、收到 message 呼叫 upsertFromServer
-  //   提示：send 改成 await store.insertPending(msg) 再送出；逾時和重試改呼叫 updatePendingStatus。
   void send(String text) {
     final msg = Message(
       clientMsgId: _uuid.v4(),
@@ -85,7 +81,6 @@ class ChatController extends Notifier<ChatState> {
   }
 
   /// 重試帶「同一個」clientMsgId → Server 去重，不會讓對方看到兩則
-  // TODO(第 5 堂) ③ 重試改呼叫 store.updatePendingStatus
   void retry(Message msg) {
     _update(msg.clientMsgId, (m) => m.copyWith(status: MessageStatus.sending));
     _transmit(msg);
@@ -96,14 +91,12 @@ class ChatController extends Notifier<ChatState> {
     _ackTimers[msg.clientMsgId]?.cancel();
     _ackTimers[msg.clientMsgId] = Timer(ackTimeout, () {
       _ackTimers.remove(msg.clientMsgId);
-      // TODO(第 5 堂) ③ 逾時改呼叫 store.updatePendingStatus（已經 sent 的不能被改回 failed）
       _update(msg.clientMsgId, (m) => m.status == MessageStatus.sent ? m : m.copyWith(status: MessageStatus.failed));
     });
   }
 
   // ───────────── 接收 ─────────────
 
-  // TODO(第 5 堂) ③ 收到 ack 呼叫 store.markSent、收到 message 呼叫 store.upsertFromServer
   void _onEvent(Map<String, dynamic> json) {
     switch (json['type']) {
       case 'ack':
@@ -150,8 +143,6 @@ final localMessageStoreProvider = FutureProvider.autoDispose.family<LocalMessage
 );
 
 /// 訊息列表（最新在前）。UI 只認這個 Provider。
-// TODO(第 5 堂) ④ messages 改成 store.watchMessages()
-//   提示：回傳 ref.watch(localMessageStoreProvider(me)).requireValue.watchMessages()，UI 一行都不用改。
 final messagesProvider = StreamProvider.autoDispose.family<List<Message>, String>((ref, me) {
   final list = ref.watch(chatControllerProvider(me).select((s) => s.messages));
   return Stream.value(list);
