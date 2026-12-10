@@ -61,7 +61,7 @@ class ChatController extends Notifier<ChatState> {
     api = HistoryApi(me);
     final socket = this.socket = ChatSocket(wsUrl(me));
     // socket.status 是 ValueNotifier：監聽它，轉成 state.status
-    // TODO(第 7 堂) ① _onStatusChanged：每次變成 connected，補收 + 補送都要跑
+    // TODO(第 7 堂) ① onStatus：每次變成 connected，補收 + 補送都要跑
     //   提示：原本這裡只做第 6 堂的「本地是空的才抓最新一頁」。App 剛啟動的第一次連上，也會走到這裡。
     void onStatus() {
       state = state.copyWith(status: socket.status.value);
@@ -84,13 +84,6 @@ class ChatController extends Notifier<ChatState> {
   }
 
   void connect() => socket.connect();
-
-  // TODO(第 7 堂) ② 補收：本地不是空的 → 從 cursor 用 after_seq 一頁一頁寫進 DB，不足一頁就停
-  //   提示：cursor 用哪一則的 seq？先想上一頁的坑。如果本地只有自己的訊息呢？
-  //   整段包 try/catch：補失敗不影響聊天，下次連上再補。
-  // TODO(第 7 堂) ③ 補送：store.unsent() 依建立時間、帶原本的 clientMsgId 重送，並重設 ACK 逾時
-  //   提示：第 4 堂已經有一個方法做了其中兩件事，找找看。一則送完再送下一則。
-  //   （await 之後先檢查 ref.mounted，離開聊天頁就別再送）
 
   /// 本地是空的（例如換新手機）→ 抓最新一頁。
   /// 本地不是空的就不能抓：最新一頁跟本地最新那則之間可能有 App 不知道的斷層（第 7 堂處理）。
@@ -117,8 +110,6 @@ class ChatController extends Notifier<ChatState> {
     _transmit(msg);
   }
 
-  // TODO(第 7 堂) ④ 紅點的意思改成「目前還沒送達」，點了就立刻重送
-  //   提示：③ 做完之後，點紅點時還需要多做什麼嗎？畫面上的提示文字要怎麼說？
   /// 重試帶「同一個」clientMsgId → Server 去重，不會讓對方看到兩則
   Future<void> retry(Message msg) async {
     await store.updatePendingStatus(msg.clientMsgId, MessageStatus.sending);
